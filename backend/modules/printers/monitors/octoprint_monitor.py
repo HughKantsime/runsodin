@@ -181,7 +181,8 @@ class OctoPrintMonitorThread(threading.Thread):
         if pending_print_ends.start_pending(self.printer_id):
             self._last_progress = self._last_progress_write = 0
             if pending_print_ends.poll_start(self.printer_id, starting,
-                                             status.filename if status.job_read else None):
+                                             status.filename if status.job_read else None,
+                                             resumed=status.internal_state == 'PRINTING' and self._last_state == 'PAUSED'):
                 self._last_state = None
 
         # ----------------------------------------------------------

@@ -336,6 +336,7 @@ def test_other_monitors_pause_resume_pause_and_repeated_telemetry(monkeypatch, b
         from modules.printers.monitors.moonraker_monitor import MoonrakerMonitor
         from modules.printers.adapters.moonraker import MoonrakerStatus
         monitor = MoonrakerMonitor(9, 'Klipper', '127.0.0.1')
+        monkeypatch.setattr(monitor, '_job_started', lambda status: setattr(monitor, '_current_job_db_id', 1))
         paused = MoonrakerStatus(internal_state='PAUSE', filename='gear.gcode', error_message='Filament sensor needs attention')
         running = MoonrakerStatus(internal_state='RUNNING', filename='gear.gcode')
     elif brand == 'elegoo':

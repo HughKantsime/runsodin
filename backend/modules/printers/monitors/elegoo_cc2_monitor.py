@@ -99,7 +99,8 @@ class Monitor(threading.Thread):
         uid = raw_uid.strip() or None if isinstance(raw_uid, str) else None
         witnessed = self.previous == 'IDLE' or self.previous in TERMINAL
         previous_print_name = None
-        if pending_print_ends.poll_start(self.pid, starting, name, f'cc2_{uid}' if uid else None):
+        if pending_print_ends.poll_start(self.pid, starting, name, f'cc2_{uid}' if uid else None,
+                                         resumed=state in ('PRINTING', 'RESUMING') and self.previous == 'PAUSED'):
             previous_print_name = self.filename
             self.previous = self.filename = self.job = None
         if state == 'UNKNOWN':

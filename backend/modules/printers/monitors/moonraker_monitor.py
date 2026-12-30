@@ -579,15 +579,15 @@ class MoonrakerMonitor(MoonrakerJobTracking):
 
         active = internal_state in ('RUNNING', 'PAUSE')
         pending_print_ends.retry(self.printer_id, starting=active)
-        if pending_print_ends.start_pending(self.printer_id):
-            if pending_print_ends.poll_start(self.printer_id, active, status.filename):
+        pending_start = pending_print_ends.start_pending(self.printer_id)
+        if pending_start:
+            if pending_print_ends.poll_start(self.printer_id, active, status.filename,
+                                             resumed=internal_state == 'RUNNING' and self._prev_state == 'PAUSE'):
+                pending_start = False
                 self._current_job_db_id = None
                 if self._prev_state in ('RUNNING', 'PAUSE'):
                     self._prev_state = None
             elif internal_state == 'UNKNOWN':
-                return
-            elif active and pending_print_ends.start_pending(self.printer_id):
-                self._prev_state = internal_state
                 return
 
         # Detect state change
@@ -603,7 +603,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
 
             # Job paused
             elif internal_state == "PAUSE":
-                if not self._current_job_db_id:
+                if not self._current_job_db_id and not pending_start:
                     self._job_started(status)
                 from core.job_timeline import for_printer
                 for_printer(self.printer_id, "paused", context={"filename": status.filename,

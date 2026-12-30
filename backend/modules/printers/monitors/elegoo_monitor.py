@@ -204,7 +204,9 @@ class ElegooMonitorThread(threading.Thread):
         replacement = False
         if pending_print_ends.start_pending(self.printer_id):
             self._last_progress = 0
-            replacement = pending_print_ends.poll_start(self.printer_id, current_state in active, status.filename)
+            replacement = pending_print_ends.poll_start(
+                self.printer_id, current_state in active, status.filename,
+                resumed=current_state != 'PAUSED' and self._last_state == 'PAUSED')
             if replacement:
                 self._last_state = None
         # A frame naming no state says nothing about the print, so the first look lasts until a known one.
@@ -276,7 +278,7 @@ class ElegooMonitorThread(threading.Thread):
                     status.filename or self._last_filename or "Unknown",
                     "Print stopped unexpectedly",
                 )
-            elif current_state == "PAUSED" and self._last_state != "PAUSED":
+            if odin_state == "PAUSE":
                 printer_events.on_print_paused(self.printer_id, status.filename)
 
             self._last_state = current_state

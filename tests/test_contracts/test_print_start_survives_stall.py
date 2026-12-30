@@ -11,8 +11,9 @@ from sqlalchemy import event, text
 
 from core import attempt_start_observation, attempt_start_transaction, db_utils, event_bus, events, job_timeline, pending_print_ends
 from core.db_compat import as_utc_datetime
+from core.job_timeline import for_attempt
 from modules.archives import archive
-from modules.notifications import event_dispatcher, job_events, print_started, services
+from modules.notifications import event_dispatcher, job_events, job_faults, print_started, services
 from modules.printers import dispatch, quiet_dispatch, smart_plug
 from modules.printers.monitors import moonraker_monitor, prusalink_monitor
 from tests.test_contracts.test_monitor_restart_reconciliation import generic_status, moonraker_status
@@ -29,8 +30,8 @@ def lane(case, request, monkeypatch):
     wall.now.side_effect = lambda zone: clock.origin + timedelta(seconds=clock.seconds)
     monkeypatch.setattr(pending_print_ends, 'datetime', wall)
     monkeypatch.setattr(pending_print_ends, 'monotonic', lambda: clock.seconds)
-    monkeypatch.setattr(pending_print_ends, '_pending', {})
-    monkeypatch.setattr(job_timeline, 'for_printer', Mock())
+    monkeypatch.setattr(job_timeline, 'now', pending_print_ends.now)
+    monkeypatch.setattr(job_faults, 'notify', Mock())
     monkeypatch.setattr(job_timeline, 'enqueue', Mock())
     monkeypatch.setattr(archive, 'create_print_archive', Mock())
     for module in (event_dispatcher, job_events):
@@ -118,7 +119,8 @@ def test_live_loop_recovers_once(lane, caplog):
     lane.poll(1, 'paused', loop=True)
     lane.poll(4, loop=True)
     assert not lane.rows()
-    job_timeline.for_printer.assert_not_called()
+    job_faults.notify.assert_not_called()
+    job_timeline.enqueue.assert_not_called()
     lane.outage.error = None
     for second in (180, 181):
         lane.poll(second, loop=True)
@@ -131,6 +133,170 @@ def test_live_loop_recovers_once(lane, caplog):
     assert lane.starts[0].data['print_job_id'] == row.id
     assert caplog.messages.count('Print start on printer 59 could not be saved yet; will retry') == 1
     assert caplog.messages.count('Print start on printer 59 saved') == 1
+
+
+@both_databases
+def test_still_paused_after_recovery(lane):
+    order = []
+    lane.alerts.side_effect = lambda *args, **kw: order.append('started')
+    job_faults.notify.side_effect = lambda pid, kind, *args, **kw: order.append(kind)
+    lane.poll(0)
+    lane.poll(1, 'paused', error='Filament')
+    lane.poll(2, 'paused')
+    assert not order
+    lane.outage.error = None
+    lane.poll(5, 'paused')
+    lane.poll(6, 'paused')
+    row, = lane.rows()
+    assert order == ['started', 'paused']
+    assert job_faults.notify.call_args.kwargs['occurred'] == lane.origin + timedelta(seconds=1)
+    item, = [call.args[0] for call in job_timeline.enqueue.call_args_list]
+    assert item['kind'] == 'paused' and item['resolve_attempt'] == row.id
+    assert item['occurred'] == lane.origin + timedelta(seconds=1)
+    assert item['context'] == {'filename': 'A.gcode', 'pause_reason': 'Filament' if lane.moon else ''}
+
+
+@both_databases
+@pytest.mark.parametrize('state,second', [('printing', 3), ('printing', 5), ('complete', 3)])
+def test_pause_cleared_before_delivery(lane, state, second):
+    lane.poll(0)
+    lane.poll(1, 'paused')
+    job_timeline.for_printer(59, 'runout', code='EMPTY')
+    if second < 5:
+        lane.poll(second, state)
+    lane.outage.error = None
+    lane.poll(5, state)
+    assert len(lane.starts) == 1
+    assert not any(c.args[1] in ('paused', 'runout') for c in job_faults.notify.call_args_list)
+    assert not any(c.args[0]['kind'] in ('paused', 'runout') for c in job_timeline.enqueue.call_args_list)
+
+
+@both_databases
+def test_replacement_first_seen_paused(lane):
+    lane.poll(0)
+    lane.poll(1, 'paused')
+    lane.poll(2, 'paused', name='B.gcode', uid=2)
+    lane.outage.error = None
+    lane.poll(5, 'paused', name='B.gcode', uid=2)
+    first, second = lane.rows()
+    job_faults.notify.assert_called_once()
+    assert job_faults.notify.call_args.kwargs['context']['filename'] == 'B.gcode'
+    assert job_timeline.enqueue.call_args.args[0]['resolve_attempt'] == second.id
+
+
+@both_databases
+@pytest.mark.parametrize('lane', ['moonraker'], indirect=True)
+def test_filament_sensor_runout_during_stall(lane):
+    lane.poll(0)
+    lane.monitor._prev_filament_detected = True
+    reading = moonraker_status('printing', 'A.gcode', 2)
+    reading.filament_detected = False
+    lane.clock.seconds = 1
+    lane.monitor._process_status(reading)
+    job_faults.notify.assert_not_called()
+    lane.clock.seconds = 5
+    lane.outage.error = None
+    lane.monitor._process_status(reading)
+    lane.monitor._process_status(reading)
+    job_faults.notify.assert_called_once()
+    assert job_faults.notify.call_args.args[:2] == (59, 'runout')
+    assert job_faults.notify.call_args.kwargs['occurred'] == lane.origin + timedelta(seconds=1)
+
+
+@both_databases
+def test_latest_runout_and_pause_belong_to_replacement(lane):
+    lane.poll(0)
+    lane.poll(1, 'paused')
+    job_timeline.for_printer(59, 'runout', code='OLD')
+    lane.poll(2, name='B.gcode', uid=2)
+    job_timeline.for_printer(59, 'runout', code='EARLY')
+    lane.clock.seconds = 3
+    job_timeline.for_printer(59, 'runout', code='EMPTY', detail={'slot': 2})
+    lane.poll(4, 'paused', name='B.gcode', uid=2)
+    lane.outage.error = None
+    lane.poll(10, 'paused', name='B.gcode', uid=2)
+    first, second = lane.rows()
+    assert [c.args[1] for c in job_faults.notify.call_args_list] == ['runout', 'paused']
+    runout, pause = [c.args[0] for c in job_timeline.enqueue.call_args_list]
+    assert runout['resolve_attempt'] == pause['resolve_attempt'] == second.id
+    assert runout['occurred'] == lane.origin + timedelta(seconds=3)
+    assert runout['code'] == 'EMPTY' and runout['detail'] == '{"slot": 2}'
+    assert pause['context']['filename'] == 'B.gcode'
+
+
+@both_databases
+@pytest.mark.parametrize('refused', [True, False])
+def test_pause_after_untracked_start(lane, refused):
+    from core.attempt_start_plan import StartRefused
+    lane.outage.error = sqlite3.IntegrityError()
+    lane.poll(0)
+    lane.poll(1, 'paused')
+    if refused:
+        lane.outage.error = StartRefused()
+    for second in (5, 15, 35, 65, 95):
+        lane.poll(second, 'paused')
+    assert not lane.rows() and not pending_print_ends.start_pending(59)
+    job_faults.notify.assert_called_once()
+    assert job_faults.notify.call_args.args[:2] == (59, 'paused')
+    assert job_faults.notify.call_args.kwargs['occurred'] == lane.origin + timedelta(seconds=1)
+
+
+@both_databases
+def test_delayed_attention_cannot_claim_next_print(lane, monkeypatch):
+    lane.poll(0)
+    lane.poll(1, 'paused')
+    lane.outage.error = None
+    lane.poll(5, 'paused')
+    call = job_faults.notify.call_args
+    lane.poll(6, 'complete')
+    lane.poll(7, name='B.gcode', uid=2)
+    assert [row.status for row in lane.rows()] == ['completed', 'running']
+    monkeypatch.setattr(job_faults, 'stage', Mock(return_value=None))
+    monkeypatch.setattr(job_faults, '_last_logged', {})
+    job_faults._notify(*call.args, **call.kwargs)
+    job_faults.stage.assert_not_called()
+
+
+@both_databases
+def test_linked_pause_when_timeline_drains_first(lane, monkeypatch):
+    from core.registry import registry
+    from modules.notifications import alert_dispatcher
+    from modules.orders.production import OrderFulfillmentService
+    monkeypatch.setitem(registry._providers, 'OrderFulfillmentProvider', OrderFulfillmentService())
+    accept = Mock(return_value=(True, 'Accepted'))
+    monkeypatch.setattr(dispatch, '_dispatch_moonraker' if lane.moon else '_dispatch_prusalink', accept)
+    assert dispatch.dispatch_job(59, 53)[0]
+    name = accept.call_args.args[2]
+    monkeypatch.setattr(job_timeline, 'for_attempt', for_attempt)
+    lane.poll(0, name=name)
+    lane.poll(1, 'paused', name=name)
+    lane.outage.error = None
+    lane.poll(10, 'paused', name=name)
+    row, = lane.rows()
+    assert row.scheduled_job_id == 53 and lane.alerts.call_count == 1
+
+    # Let history claim the fault before the independent attention worker.
+    staged = Mock(return_value=None)
+    monkeypatch.setattr(alert_dispatcher, 'stage_alert', staged)
+    monkeypatch.setattr(job_faults, '_last_logged', {})
+    from sqlalchemy import create_engine
+    monkeypatch.setattr('core.database_config.create_database_engine', lambda url, **kw: create_engine(url))
+    writer = job_timeline.TimelineWriter(lane.engine.url)
+    try:
+        for call in job_timeline.enqueue.call_args_list:
+            writer.enqueue(call.args[0])
+    finally:
+        writer.close()
+    with lane.engine.connect() as db:
+        timeline = db.exec_driver_sql('SELECT kind, occurred_at, print_attempt_uid FROM job_timeline_events '
+                                      "WHERE job_id=53 AND kind IN ('started', 'paused') ORDER BY occurred_at").all()
+    assert [r.kind for r in timeline] == ['started', 'paused']
+    assert as_utc_datetime(timeline[1].occurred_at) == lane.origin + timedelta(seconds=1)
+    assert timeline[0].print_attempt_uid == timeline[1].print_attempt_uid
+    call = job_faults.notify.call_args
+    job_faults._notify(*call.args, **call.kwargs)
+    staged.assert_called_once()
+    assert staged.call_args.kwargs['job_id'] == 53
 
 
 @both_databases
@@ -359,6 +525,25 @@ def shared_monitor(lane, protocol):
 @both_databases
 @pytest.mark.parametrize('lane', ['prusalink'], indirect=True)
 @pytest.mark.parametrize('protocol', SHARED)
+def test_shared_pause_during_stall(lane, protocol):
+    poll = shared_monitor(lane, protocol)
+    poll()
+    lane.clock.seconds = 1
+    poll('PAUSED')
+    job_faults.notify.assert_not_called()
+    lane.clock.seconds = 5
+    lane.outage.error = None
+    poll('PAUSED')
+    poll('PAUSED')
+    row, = lane.rows()
+    job_faults.notify.assert_called_once()
+    assert job_faults.notify.call_args.args[:2] == (59, 'paused')
+    assert job_timeline.enqueue.call_args.args[0]['resolve_attempt'] == row.id
+
+
+@both_databases
+@pytest.mark.parametrize('lane', ['prusalink'], indirect=True)
+@pytest.mark.parametrize('protocol', SHARED)
 def test_other_shared_monitors(lane, protocol):
     poll = shared_monitor(lane, protocol)
     poll()
@@ -435,7 +620,8 @@ def test_live_loop_sequence(lane, monkeypatch):
         assert lane.rows() == [first]
         assert failed.call_count == 2
         assert pending_print_ends.start_pending(59)
-        job_timeline.for_printer.assert_not_called()
+        job_faults.notify.assert_not_called()
+        job_timeline.enqueue.assert_not_called()
     lane.poll(20, name='C.gcode', uid=3, loop=True)
     assert_sequence(lane, [0, 5, 6, 8, 9])
     dispatch_idle.assert_not_called()
@@ -551,8 +737,19 @@ def test_reserved_resume_refused_by_held_claim(lane, monkeypatch, caplog):
     assert lane.rows() == [first] and len(lane.calls) == 2
 
 
+@pytest.mark.parametrize('printer_id', [59, 59])
+def test_pending_boundaries_do_not_leak_between_tests(printer_id):
+    # Each case leaves a stalled end and the next start for the same printer.
+    assert not pending_print_ends.pending(printer_id)
+    assert not pending_print_ends.start_pending(printer_id)
+    offline = Mock(side_effect=ConnectionError)
+    pending_print_ends.observe(printer_id, 1, offline, offline)
+    pending_print_ends.record_start(printer_id, 'B', None, offline, Mock(), Mock())
+    assert pending_print_ends.pending(printer_id)
+    assert pending_print_ends.start_pending(printer_id)
+
+
 def test_end_attached_at_removal(monkeypatch):
-    monkeypatch.setattr(pending_print_ends, '_starts', {})
     finish = Mock()
     lock = pending_print_ends._lock
 
@@ -574,8 +771,7 @@ def test_end_attached_at_removal(monkeypatch):
     assert not pending_print_ends.start_pending(59)
 
 
-def test_end_callback_failure_unblocks_queue(monkeypatch):
-    monkeypatch.setattr(pending_print_ends, '_starts', {})
+def test_end_callback_failure_unblocks_queue():
     second = Mock()
 
     def write():

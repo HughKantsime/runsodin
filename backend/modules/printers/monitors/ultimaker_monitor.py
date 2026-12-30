@@ -184,7 +184,8 @@ class UltimakerMonitorThread(threading.Thread):
             self._last_progress = self._last_progress_write = 0
             replacement = pending_print_ends.poll_start(
                 self.printer_id, starting, status.filename,
-                f'ultimaker_{status.job_uuid}' if status.job_uuid else None, cancel_replaced=True)
+                f'ultimaker_{status.job_uuid}' if status.job_uuid else None, cancel_replaced=True,
+                resumed=status.internal_state == 'PRINTING' and self._last_state == 'PAUSED')
             if replacement:
                 self._last_state = None
 
@@ -294,7 +295,7 @@ class UltimakerMonitorThread(threading.Thread):
                     )
                 except Exception as e:
                     log.debug(f"Failed to record Ultimaker error: {e}")
-            elif odin_state == "PAUSE":
+            if odin_state == "PAUSE":
                 printer_events.on_print_paused(self.printer_id, current_file)
 
             if self._known_state_seen:

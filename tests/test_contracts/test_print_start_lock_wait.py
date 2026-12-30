@@ -34,8 +34,6 @@ CURRENCY = 'finance_currency_settings'
 
 @pytest.fixture
 def case(review_db, tmp_path, monkeypatch):
-    from core import pending_print_ends
-    monkeypatch.setattr(pending_print_ends, '_starts', {})
     engine, source = configure_dispatch(review_db, tmp_path, monkeypatch)
     monkeypatch.setattr(db_utils, 'engine', engine)
     monkeypatch.setattr(moonraker_monitor, 'engine', engine)

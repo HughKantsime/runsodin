@@ -9,8 +9,7 @@ from tests.test_contracts.dispatch_test_support import configure_dispatch as _co
 
 def configure_dispatch(db,tmp_path,monkeypatch,protocol='moonraker'):
     from core.registry import registry
-    from core import event_bus, pending_print_ends
-    monkeypatch.setattr(pending_print_ends, '_starts', {})
+    from core import event_bus
     from core.event_bus import InMemoryEventBus
     from core.monitor_bootstrap import bootstrap_monitor_authority
     monkeypatch.setattr(registry,'_providers',{})

@@ -16,6 +16,7 @@ Usage:
 """
 
 import os
+import sys
 import uuid
 import pytest
 import requests
@@ -316,3 +317,16 @@ def _private_ftps_upload_lock(tmp_path_factory, monkeypatch):
     if not os.environ.get("ODIN_FTPS_UPLOAD_LOCK_PATH"):
         monkeypatch.setenv("ODIN_FTPS_UPLOAD_LOCK_PATH",
                            str(tmp_path_factory.mktemp("ftps-lock") / "bambu-ftps-upload.lock"))
+
+
+@pytest.fixture(autouse=True)
+def _isolate_pending_prints():
+    def clear():
+        registry = sys.modules.get("core.pending_print_ends")
+        if registry is not None:
+            registry._starts.clear()
+            registry._pending.clear()
+
+    clear()
+    yield
+    clear()

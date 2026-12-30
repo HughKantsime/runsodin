@@ -119,11 +119,14 @@ class TimelineWriter:
                     item=dict(original)
                     if 'resolve_printer' in item or 'resolve_attempt' in item:
                         if 'resolve_attempt' in item:
-                            row=c.execute(text('SELECT scheduled_job_id,economic_uid,printer_id FROM print_jobs WHERE id=:id AND started_at<=:occurred'),{'id':item['resolve_attempt'],'occurred':item['occurred']}).first()  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant SQL; values are bound
+                            row=c.execute(text('SELECT scheduled_job_id,economic_uid,printer_id,started_at FROM print_jobs WHERE id=:id AND started_at<=:occurred'),{'id':item['resolve_attempt'],'occurred':item['occurred']}).first()  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant SQL; values are bound
                         else:
                             rows=c.execute(text("SELECT scheduled_job_id,economic_uid,printer_id FROM print_jobs WHERE printer_id=:id AND started_at<=:occurred AND ((ended_at IS NULL AND status='running') OR ended_at>=:occurred) ORDER BY id DESC LIMIT 2"),{'id':item['resolve_printer'],'occurred':item['occurred']}).all()  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant SQL; values are bound
                             row=rows[0] if len(rows)==1 else None
                         if row is None or row[0] is None:continue
+                        # A retried start must not close a pause observed before the retry.
+                        if 'resolve_attempt' in item and item['kind'] == 'started':
+                            item['occurred'] = utc(row[3])
                         item.update(job=row[0],attempt=row[1],printer=row[2])
                         with self.lock:self.printers.add(row[2])
                     if item['printer'] is None:
@@ -257,18 +260,24 @@ def enqueue(item):
 def for_printer(printer_id, kind, *, code=None, detail=None, context=None):
     """Resolve the physical identity in the writer, never on a telemetry caller."""
     from core import pending_print_ends
-    if kind in ('paused', 'resumed', 'runout') and pending_print_ends.start_pending(printer_id):
-        return
-    # Producers with known job identity use event() directly. Printer-only
-    # resolution is queued for the dedicated writer too.
-    item=event(1,kind,printer_id=printer_id,code=code,detail=detail)
+    item = event(1, kind, printer_id=printer_id, code=code, detail=detail)
     if context:
-        item['context'] = context
-    if kind in ('paused','runout','resumed','started','completed','cancelled','failed'):
-        from modules.notifications.job_faults import notify
-        notify(printer_id,kind,code,occurred=item['occurred'],context=context)
-    item['resolve_printer']=printer_id
-    return enqueue(item)
+        item['context'] = dict(context)
+
+    def deliver(print_job_id=None):
+        if kind in ('paused','runout','resumed','started','completed','cancelled','failed'):
+            from modules.notifications.job_faults import notify
+            identity = {'print_job_id': print_job_id} if print_job_id is not None else {}
+            notify(printer_id, kind, code, occurred=item['occurred'], context=item.get('context'), **identity)
+        if print_job_id is None:
+            item['resolve_printer'] = printer_id
+        else:
+            item['resolve_attempt'] = print_job_id
+        return enqueue(item)
+
+    if kind in ('paused', 'resumed', 'runout') and pending_print_ends.defer_attention(printer_id, kind, deliver):
+        return
+    return deliver()
 
 
 def close_pause_episode(printer_id):

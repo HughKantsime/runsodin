@@ -1,5 +1,5 @@
 """Keep observed print boundaries in order until their monitor can save them."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import logging
 import sqlite3
@@ -186,6 +186,7 @@ class _Start:
     due: float = 0
     end: Callable | None = None
     dispatch: Callable | None = None
+    attention: dict[str, Callable] = field(default_factory=dict)
 
     def different(self, name, uid):
         if self.uid and uid:
@@ -198,6 +199,22 @@ def start_pending(printer_id):
         return bool(_starts.get(printer_id))
 
 
+def defer_attention(printer_id, kind, deliver):
+    """Keep only the latest of each fault for the print currently on the printer."""
+    with _lock:
+        queue = _starts.get(printer_id)
+        if not queue:
+            return False
+        current = queue[-1]
+        if kind == 'resumed':
+            current.attention.clear()
+        elif not current.end:
+            # Reinsert so a runout and pause replay in observation order.
+            current.attention.pop(kind, None)
+            current.attention[kind] = deliver
+        return True
+
+
 def keep_end(printer_id, finish, *, dispatch=None):
     """Save the first terminal reading even if the next poll has already changed."""
     with _lock:
@@ -206,6 +223,7 @@ def keep_end(printer_id, finish, *, dispatch=None):
             return False
         if not queue[-1].end:
             observed = now()
+            queue[-1].attention.clear()
             queue[-1].end = lambda identifier: finish(identifier, observed)
             queue[-1].dispatch = dispatch
     _save_starts(printer_id)
@@ -225,7 +243,7 @@ def record_start(printer_id, name, uid, write, publish, replaced):
     return START_PENDING if start_pending(printer_id) else identifier
 
 
-def poll_start(printer_id, active, name, uid=None, *, cancel_replaced=False):
+def poll_start(printer_id, active, name, uid=None, *, cancel_replaced=False, resumed=False):
     """Return True if this active reading must enter the monitor's new-print branch."""
     with _lock:
         queue = _starts.get(printer_id)
@@ -239,8 +257,12 @@ def poll_start(printer_id, active, name, uid=None, *, cancel_replaced=False):
             if current.different(name, uid):
                 # Capture the next start before doing any more (potentially slow) I/O.
                 observed = now()
+                current.attention.clear()
                 current.end = lambda identifier: current.replaced(identifier, observed, cancel_replaced)
                 return True
+            # The retry can succeed on the very poll that reports the resume.
+            if resumed:
+                current.attention.clear()
             # Later packets can supply missing identity. Keep the original write unchanged.
             current.uid = current.uid or uid
             if current.name == 'Unknown' and name:
@@ -308,6 +330,11 @@ def _save_starts(printer_id, *, force=False):
             except Exception as error:
                 log.error("Print end handoff failed on printer %s (%s)", printer_id, type(error).__name__)
             handed_off = True
+        for deliver in start.attention.values():
+            try:
+                deliver(identifier)
+            except Exception as error:
+                log.error("Print attention delivery failed on printer %s (%s)", printer_id, type(error).__name__)
         if last:
             if start.dispatch and not defer_dispatch(printer_id, start.dispatch):
                 Thread(target=start.dispatch, daemon=True).start()

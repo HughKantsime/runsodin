@@ -711,7 +711,7 @@ def _resolve_education_print_job(printer_id: int, filename=None) -> int | None:
 
 def on_print_paused(printer_id: int, filename: str = None, reason: str = None):
     """Called by PrusaLink/Elegoo monitors when a print is paused."""
-    if pending_print_ends.start_pending(printer_id) or pending_print_ends.pending(printer_id):
+    if pending_print_ends.pending(printer_id) and not pending_print_ends.start_pending(printer_id):
         return
     from core.job_timeline import for_printer
     for_printer(printer_id, "paused", context={"filename": filename, "pause_reason": reason or ""})
@@ -736,7 +736,7 @@ def on_progress_update(printer_id: int, progress_percent: float,
 
 
 def on_print_resumed(printer_id: int):
-    if pending_print_ends.start_pending(printer_id) or pending_print_ends.pending(printer_id):
+    if pending_print_ends.pending(printer_id) and not pending_print_ends.start_pending(printer_id):
         return
     from core.job_timeline import for_printer
     for_printer(printer_id, 'resumed')

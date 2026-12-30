@@ -140,7 +140,8 @@ class Raise3DMonitorThread(threading.Thread):
         if pending_print_ends.start_pending(self.printer_id):
             self._last_progress = self._last_progress_write = 0
             if pending_print_ends.poll_start(self.printer_id, starting,
-                                             status.filename, f'raise3d_{status.job_id}' if status.job_id else None, cancel_replaced=True):
+                                             status.filename, f'raise3d_{status.job_id}' if status.job_id else None, cancel_replaced=True,
+                                             resumed=status.internal_state == 'PRINTING' and self._last_state == 'PAUSED'):
                 self._last_state = None
 
         # ----------------------------------------------------------

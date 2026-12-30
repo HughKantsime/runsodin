@@ -176,7 +176,8 @@ class PrusaLinkMonitorThread(threading.Thread):
             self._last_progress = 0
             replacement = pending_print_ends.poll_start(
                 self.printer_id, starting, status.filename,
-                f'prusalink_{status.job_id}' if status.job_id is not None else None)
+                f'prusalink_{status.job_id}' if status.job_id is not None else None,
+                resumed=status.internal_state == 'PRINTING' and self._last_state in ('PAUSED', 'ATTENTION'))
             if replacement:
                 self._last_state = None
             elif starting and self._last_state not in ('PRINTING', 'PAUSED', 'ATTENTION'):
@@ -306,7 +307,7 @@ class PrusaLinkMonitorThread(threading.Thread):
                         )
                     except Exception as e:
                         log.debug(f"Failed to record PrusaLink error: {e}")
-            elif odin_state == "PAUSE":
+            if odin_state == "PAUSE":
                 printer_events.on_print_paused(self.printer_id, current_file)
 
             if odin_state in ("FINISH", "CANCELLED", "FAILED"):
