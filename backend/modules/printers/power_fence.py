@@ -14,11 +14,17 @@ from urllib.parse import urlsplit
 from sqlalchemy import text
 from core.dispatch_identity import build_identity, ownership_refusal, _host
 from core.dispatch_target_lock import acquire_target_lock, warn_storage_once
-from core.dispatch_target_guard import target_blocker, UNCONFIRMED_POWER, UNCONFIRMED_PLUG
+from core.bounded_table_lock import lock_refused, lock_tables
+from core.dispatch_target_guard import DATABASE_BUSY, target_blocker, UNCONFIRMED_POWER, UNCONFIRMED_PLUG
 from core.power_sender_deadline import SenderDeadline
-from core.power_target_operations import PowerFacts, _stage_operation, _stage_transition, _finish_unsent
+from core.power_target_operations import PowerFacts, _AdmissionHistory, _stage_operation, _stage_transition, _finish_unsent
 
 _uncertain_handles = []
+PLUG_BUSY = 'The database is busy. Try the plug command again in a moment.'
+
+
+class PowerBusy(Exception):
+    pass
 
 
 class UnconfirmedPower(Exception):
@@ -169,6 +175,9 @@ def run(module, printer_id, purpose, *, physical_id=None, expected=None, timer=N
     result = None
     release_ready = False
     retain_handle = False
+    sending = False
+    unsent = False
+    pg = False
     try:
         if authority is not None:
             from modules.printers.power_authority import ManualPowerAuthority
@@ -209,19 +218,24 @@ def run(module, printer_id, purpose, *, physical_id=None, expected=None, timer=N
         acquired = lock.acquire(timeout=max(0, deadline - time.monotonic()))
         if not acquired:
             return None
+        admission = None
+
         def blocked(conn=None):
             reason = target_blocker(module.engine, printer_id, facts.target_key, include_claims=True,
-                                    power_owner=owner, connection=conn, destination_key=facts.destination_key)
+                                    power_owner=owner, connection=conn, destination_key=facts.destination_key,
+                                    admission=admission if conn is not None else None)
+            if reason == DATABASE_BUSY:
+                raise PowerBusy()
             if authority is not None and reason in (UNCONFIRMED_POWER, UNCONFIRMED_PLUG):
                 raise UnconfirmedPower(reason)
             return reason is not None
 
-        def fresh():
+        def fresh(*, journal_checked=False):
             return (time.monotonic() < deadline and handle.held() and licensed()
                     and (timer is None or module._cooldown_timers.get(printer_id) is timer)
                     and _snapshot(module, printer_id, purpose, physical_id) == initial
                     and (authority is None or authority.valid())
-                    and not blocked())
+                    and (journal_checked or not blocked()))
         if not fresh():
             return None
         if authority is None:
@@ -258,23 +272,32 @@ def run(module, printer_id, purpose, *, physical_id=None, expected=None, timer=N
 
         # No session or row lock survives these short transactions into I/O.
         with module.engine.begin() as conn:
-            if conn.dialect.name == 'postgresql':
+            pg = conn.dialect.name == 'postgresql'
+            if pg:
+                admission = _AdmissionHistory()
                 conn.execute(text("SET LOCAL lock_timeout='2000ms'"))
-                conn.execute(text('LOCK TABLE power_target_operations,printers IN SHARE ROW EXCLUSIVE MODE NOWAIT'))
+                lock_tables(conn, ('power_target_operations', 'printers'), 'SHARE ROW EXCLUSIVE')
             if not admit_in(conn):
                 return None
-            owner = _stage_operation(conn, facts, deadline=sender_deadline)
+            owner = _stage_operation(conn, facts, deadline=sender_deadline, admission=admission)
         if not _confirm(module.engine, owner, facts, state, revision) or not fresh():
             return None
         with module.engine.begin() as conn:
             if not admit_in(conn):
                 return None
-            _stage_transition(conn, owner, revision, state, 'command_started')
+            _stage_transition(conn, owner, revision, state, 'command_started', admission=admission)
+            # On PostgreSQL check the journal while the staged transition
+            # can still roll back. A competing writer after commit could
+            # otherwise prevent both the last check and the unsent cleanup.
+            if pg and blocked(conn):
+                conn.rollback()
+                return None
         state, revision = 'command_started', 1
-        if not _confirm(module.engine, owner, facts, state, revision) or not fresh():
+        if not _confirm(module.engine, owner, facts, state, revision) or not fresh(journal_checked=pg):
             return None
         from modules.printers.plug_power_acquisition import bounded_http_power_action, _OwnedHttpResult
         action = 'TOGGLE' if purpose == 'manual_toggle' else 'OFF' if purpose in ('cooldown_off', 'manual_off') else 'ON'
+        sending = True
         receipt = bounded_http_power_action(config, owner.deadline, action)
         observed = receipt.attempt.power_state if type(receipt) is _OwnedHttpResult else None
         expected_state = observed if action == 'TOGGLE' else action == 'ON'
@@ -292,7 +315,13 @@ def run(module, printer_id, purpose, *, physical_id=None, expected=None, timer=N
         result = observed
     except (PowerStorageRefusal, UnconfirmedPower):
         raise
-    except Exception:
+    except Exception as exc:
+        if not sending and (isinstance(exc, PowerBusy) or lock_refused(exc)):
+            # Only this owner knows the worker was never called. A refusal
+            # during readback must leave the normal uncertain-outcome fence.
+            unsent = state == 'command_started' and pg
+            if authority is not None and (owner is None or pg):
+                raise PowerBusy(PLUG_BUSY) from exc
         # Never log raw configuration, credentials, DB exception parameters or IPC.
         module.log.warning('Power fence command was refused or remains unresolved')
     finally:
@@ -313,8 +342,8 @@ def run(module, printer_id, purpose, *, physical_id=None, expected=None, timer=N
         if owner is not None:
             try:
                 with module.engine.begin() as conn:
-                    if state == 'preparing':
-                        _finish_unsent(conn, owner, printer_id)
+                    if state == 'preparing' or unsent:
+                        _finish_unsent(conn, owner, printer_id, state=state, revision=revision)
                     elif release_ready and released:
                         _stage_transition(conn, owner, revision, state, 'complete')
                     else:

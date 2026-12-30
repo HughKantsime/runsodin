@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 from uuid import uuid4
 from core import power_target_operation_schema as schema
+from core.bounded_table_lock import lock_tables
 from core.schema.migrator import MigrationError
 from core.power_sender_deadline import SenderDeadline
 
@@ -45,7 +46,7 @@ class _StorageOwner:
     deadline: SenderDeadline | None = None
 
 
-def _history(executor, *, settling=False):
+def _history(executor, *, settling=False, startup=False):
     from importlib import import_module
     migration = import_module('core.schema.migrations.027_power_target_operations')
     migration._source()
@@ -56,6 +57,9 @@ def _history(executor, *, settling=False):
     current = import_module('core.schema.migrations.096_power_unsent')
     row = schema.one(executor, 'SELECT checksum,dialect FROM odin_schema_migrations WHERE migration_id=?',
                      (current.MIGRATION_ID,))
+    if not startup and wanted[1] == 'postgresql':
+        # The pinned validator takes this same lock with NOWAIT.
+        lock_tables(executor, (schema.TABLE,), 'SHARE ROW EXCLUSIVE')
     if row is None:
         # The isolated 027 storage contract still requires its exact old guard.
         schema.validate(executor)
@@ -76,6 +80,25 @@ def _history(executor, *, settling=False):
     else:
         current.validate(executor)
     return current is attested
+
+
+class _AdmissionHistory:
+    """Successful journal validation for a single PostgreSQL staging transaction."""
+    def __init__(self):
+        self._transaction = None
+
+
+def _check_history(conn, admission):
+    if (type(admission) is not _AdmissionHistory or conn.dialect.name != 'postgresql'
+            or conn.in_nested_transaction()):
+        _history(conn)
+        return
+    # The pinned validator holds SHARE ROW EXCLUSIVE to transaction end.
+    # A different transaction (even on the same connection) must validate again.
+    transaction = conn.get_transaction()
+    if transaction is None or transaction is not admission._transaction:
+        _history(conn)
+        admission._transaction = transaction
 
 
 def _valid(facts):
@@ -109,8 +132,9 @@ def _lookup_replay(executor, facts):
     return row[-2]  # Retained reported outcome; no current observation/cache/command.
 
 
-def _stage_operation(executor, facts, *, deadline=None):
-    _valid(facts); _history(executor)
+def _stage_operation(executor, facts, *, deadline=None, admission=None):
+    _valid(facts)
+    _check_history(executor, admission)
     if facts.request_nonce is not None and schema.one(executor,'SELECT 1 FROM '+schema.TABLE+' WHERE request_nonce=?',(facts.request_nonce,)):
         raise PowerStorageError('Power request nonce already retained')
     operation = uuid4().hex; owner = uuid4().hex
@@ -120,7 +144,7 @@ def _stage_operation(executor, facts, *, deadline=None):
     return _StorageOwner(operation,owner,os.getpid(),_SEAL,deadline)
 
 
-def _stage_transition(executor, owner, expected_revision, expected_state, state, *, outcome=None, reason=None):
+def _stage_transition(executor, owner, expected_revision, expected_state, state, *, outcome=None, reason=None, admission=None):
     """Stage storage CAS. This private marker is NOT an OS quiescence receipt."""
     if type(owner) is not _StorageOwner or owner.seal is not _SEAL or owner.process_id!=os.getpid(): raise PowerStorageError('Original process storage ownership required')
     if type(expected_revision) is not int or not 0<=expected_revision<schema.MAX: raise PowerStorageError('Invalid power revision')
@@ -130,7 +154,7 @@ def _stage_transition(executor, owner, expected_revision, expected_state, state,
     if state!='release_pending' and outcome is not None: raise PowerStorageError('Outcome assignment differs')
     reasons = ('commit_uncertain','start_uncertain','command_uncertain','worker_uncertain','ipc_uncertain','target_uncertain','authority_drift','storage_unavailable')
     if (state=='cleanup_uncertain' and reason not in reasons) or (state!='cleanup_uncertain' and reason is not None): raise PowerStorageError('Exact uncertainty reason required')
-    _history(executor)
+    _check_history(executor, admission)
     timestamp = schema.one(executor,'SELECT pg_catalog.clock_timestamp()' if schema.dialect(executor)=='postgresql' else "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')")[0]
     assignments = ['state=?','revision=revision+1','changed_at=?']; values=[state,timestamp]
     phase = {'command_started':'command_started_at','release_pending':'release_pending_at','complete':'completed_at'}.get(state)
@@ -155,10 +179,10 @@ def _audit_close(conn, printer_id, state, reason):
         db.commit()  # rollback_only finishes the session without committing conn.
 
 
-def _finish_unsent(conn, owner, printer_id):
-    revision = _stage_transition(conn, owner, 0, 'preparing', 'release_pending', outcome='not_sent')
+def _finish_unsent(conn, owner, printer_id, *, state='preparing', revision=0):
+    revision = _stage_transition(conn, owner, revision, state, 'release_pending', outcome='not_sent')
     _stage_transition(conn, owner, revision, 'release_pending', 'complete')
-    _audit_close(conn, printer_id, 'preparing', 'The command ended before anything was sent.')
+    _audit_close(conn, printer_id, state, 'The command ended before anything was sent.')
 
 
 def _settlement_times(conn):
@@ -249,7 +273,7 @@ def settle(engine):
             # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- _CANDIDATES is a module constant; the times are bound
             if not conn.scalar(text("SELECT 1 " + _CANDIDATES + " LIMIT 1"), params):
                 return 0
-            _history(conn, settling=True)
+            _history(conn, settling=True, startup=True)
             # Select the batch under the lock. An owner advancing during the
             # probe must not consume a slot and prematurely end the startup loop.
             # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- _CANDIDATES is a module constant; the times and limit are bound

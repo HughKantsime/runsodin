@@ -121,7 +121,7 @@ def apply_pending_postgres_restore(
                             rollback, target_url, password_file, paths.backups
                         )
                         service.validate_live_postgres_objects(
-                            target_url, password_file=password_file
+                            target_url, password_file=password_file, startup=True
                         )
                         service._insert_postgres_restore_audit(
                             target_url,
@@ -160,7 +160,7 @@ def apply_pending_postgres_restore(
                     password_file=password_file,
                     maintenance_password_file=maintenance_password_file,
                     base_dir=base_dir,
-                    prefix="rollback_",
+                    prefix="rollback_", startup=True,
                 )
                 body_started = False
                 try:
@@ -198,7 +198,7 @@ def apply_pending_postgres_restore(
                                 finally:
                                     bootstrap_engine.dispose()
                                 service.validate_live_postgres_objects(
-                                    target_url, password_file=password_file
+                                    target_url, password_file=password_file, startup=True
                                 )
                                 service._insert_postgres_restore_audit(
                                     target_url,
@@ -215,7 +215,7 @@ def apply_pending_postgres_restore(
                                         rollback, target_url, password_file, paths.backups
                                     )
                                     service.validate_live_postgres_objects(
-                                        target_url, password_file=password_file
+                                        target_url, password_file=password_file, startup=True
                                     )
                                     service._insert_postgres_restore_audit(
                                         target_url,

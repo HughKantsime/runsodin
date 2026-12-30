@@ -108,12 +108,18 @@ def publish_backup_failure(error, *, session_factory=None, now=None):
             deliver_staged_alert(db, plan)
 
 
+class BackupBusy(Exception):
+    """A transient lock refusal during PostgreSQL preflight."""
+
+
 def report_backup_failure(function):
     @wraps(function)
     def checked(*args, **kwargs):
         try:
             from modules.system.audit_backup import complete_backup
             return complete_backup(function(*args, **kwargs))
+        except BackupBusy:
+            raise
         except Exception as error:
             try:
                 publish_backup_failure(error)

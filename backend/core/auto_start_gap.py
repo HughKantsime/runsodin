@@ -52,7 +52,8 @@ def marker_key(printer_id):
     return f"{MARKER_PREFIX}{printer_id}"
 
 
-def mark_deferred(conn, printer_id, job_id=None, *, after_plate_clear=False, idle_start=False, wake=None):
+def mark_deferred(conn, printer_id, job_id=None, *, after_plate_clear=False, idle_start=False, wake=None,
+                  only_if_absent=False):
     # updated_at is the FIRST deferral, including time spent waiting for quiet hours.
     # Keep that place in line as the reason, job or earliest retry changes.
     value = {"job_id": job_id, "revision": uuid4().hex}
@@ -64,7 +65,7 @@ def mark_deferred(conn, printer_id, job_id=None, *, after_plate_clear=False, idl
         value.update(wake)
     stmt = _insert(conn).values(key=marker_key(printer_id), value=value,
                                 updated_at=now_utc().replace(tzinfo=None))
-    if idle_start and job_id is None:
+    if only_if_absent or (idle_start and job_id is None):
         # A booking must never replace a real idle or plate-clear transition.
         conn.execute(stmt.on_conflict_do_nothing(index_elements=[config.c.key]))
     else:

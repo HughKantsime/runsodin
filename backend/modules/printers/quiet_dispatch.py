@@ -15,7 +15,8 @@ from modules.printers.plug_wake import WAKE_BUDGET_SECONDS, record_failure
 log = logging.getLogger("odin.dispatch")
 
 
-def save_marker(printer_id, *, after_plate_clear=False, idle_start=False, waking_job=None, waking_plug=None):
+def save_marker(printer_id, *, after_plate_clear=False, idle_start=False, waking_job=None, waking_plug=None,
+                only_if_absent=False):
     from core.db import engine
     try:
         with engine.begin() as conn:
@@ -31,7 +32,7 @@ def save_marker(printer_id, *, after_plate_clear=False, idle_start=False, waking
                 wake["waking_since"] = wake.get("waking_since") or auto_start_gap.now_utc().isoformat()
                 wake["waking_plug"] = waking_plug
             mark_deferred(conn, printer_id, waking_job, after_plate_clear=after_plate_clear,
-                          idle_start=idle_start, wake=wake)
+                          idle_start=idle_start, wake=wake, only_if_absent=only_if_absent)
     except Exception as exc:
         log.warning("Could not save quiet-hours retry marker for printer %s (%s)", printer_id, type(exc).__name__)
 

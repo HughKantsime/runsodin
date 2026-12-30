@@ -43,6 +43,10 @@ CLASSIFICATIONS: dict[str, tuple[str, str]] = {
         "sqlite-provider-only",
         "Dialect-guarded SQLite busy_timeout PRAGMAs bound clock checkpoint writes and restore the connection timeout; PostgreSQL uses SET LOCAL lock_timeout.",
     ),
+    "backend/core/bounded_table_lock.py": (
+        "dialect-neutral",
+        "SQLite error constants identify busy and locked refusals. Only PostgreSQL takes table locks.",
+    ),
     "backend/core/license_lock.py": (
         "sqlite-provider-only",
         "Mixed sites: policy serialization is dialect guarded (SQLite BEGIN IMMEDIATE and a bounded busy_timeout PRAGMA for start admission, restoring the connection timeout; PostgreSQL SET LOCAL lock_timeout and row locks). The stored_snapshot qmark read is dialect-neutral: it runs through the shared monitor DBAPI cursor adapter on both providers.",

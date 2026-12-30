@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from core.config import settings
 from modules.system.audit_backup import companion
+from modules.system.backup_failure_alerts import BackupBusy
 from core.audit import audit_download
 from core.db import get_db
 from core.db_compat import sql
@@ -163,6 +164,9 @@ def create_backup(current_user: dict = Depends(require_superadmin(scope="admin")
             )
         else:
             path, metadata = create_online_backup(settings.database_url)
+    except BackupBusy as exc:
+        raise HTTPException(503, 'The database is busy. Try the backup again in a moment.',
+                            headers={'Retry-After': '2'}) from exc
     except (BackupValidationError, OSError) as exc:
         from modules.system.backup_failure_alerts import backup_failure_reason
         if sql.is_postgres and isinstance(exc, BackupValidationError):
