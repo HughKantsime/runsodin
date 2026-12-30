@@ -4,6 +4,10 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Square: an administrator can set or change a mapped product's starting count from the Square inventory panel on the Products page. ODIN reads the live count from Square and uses it.
+
 ### Changed
 
 - The updater (`update.sh`) now stops O.D.I.N. for a moment and keeps a copy of the database before it updates, and `./update.sh --rollback` puts that copy and the previous version back. Installs on PostgreSQL are told to take their own backup first, and an unattended update there needs `--no-backup`.
