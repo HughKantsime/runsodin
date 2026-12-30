@@ -8,6 +8,8 @@ import PageState from '../../components/ui/PageState'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
+import toast from 'react-hot-toast'
+import type { ApiError } from '../../api/client'
 import { Film } from 'lucide-react'
 import { auth, timelapses, printers } from '../../api'
 import { canDo } from '../../permissions'
@@ -134,6 +136,29 @@ export default function Timelapses() {
       else setError(t('tl.delete_retry', { message: requestMessage(err, t) || t('tl.delete_error') }))
     } finally { if (current() && epoch === generation.current) { pendingRef.current = false; setPending(false) } }
   }
+  async function retryVideo(row: Timelapse) {
+    if (!current() || !canEdit || !canDo('printers.edit') || pendingRef.current) return
+    retire()
+    const epoch = generation.current
+    const abort = new AbortController()
+    controller.current = abort
+    pendingRef.current = true
+    setPending(true)
+    setError('')
+    try {
+      await timelapses.retryVideo(row.id, abort.signal)
+    } catch (err) {
+      if (!current() || epoch !== generation.current) return
+      const failure = err as ApiError
+      if (failure.status === 409) toast.error(failure.detail === 'busy' ? t('tl.retry_video_busy') : t('tl.retry_video_unavailable'))
+      else toast.error(requestMessage(failure, t) || t('tl.retry_video_unavailable'))
+    } finally {
+      if (current() && epoch === generation.current) {
+        await client.invalidateQueries({ queryKey: ['timelapses', owner] })
+        if (current() && epoch === generation.current) { pendingRef.current = false; setPending(false) }
+      }
+    }
+  }
   async function restore(row: Timelapse) {
     const etag = archiveTag(row)
     if (!etag || !current() || !canEdit || !canDo('printers.edit') || pendingRef.current) return
@@ -224,6 +249,7 @@ export default function Timelapses() {
       </>}
       {canEdit && row.status === 'ready' && <button disabled={pending || inArchive(row)} onClick={() => { if (current()) { retire(); setEditing({ row, owner }) } }}>{t('tl.edit', { id: row.id })}</button>}
       {canDelete && row.needs_attention && !phone && <button disabled={pending} onClick={() => prepare(row)}>{t('tl.release', { id: row.id })}</button>}
+      {canEdit && row.status === 'failed' && row.can_retry_video && <button className="max-w-full whitespace-normal" disabled={pending} onClick={() => retryVideo(row)}>{t('tl.retry_video')}</button>}
       {canDelete && !row.needs_attention && ['ready', 'failed', 'deleting'].includes(row.status) && <button data-foundry-ui={foundry ? 'button' : undefined} data-foundry-variant={foundry ? 'danger' : undefined} disabled={pending} onClick={() => prepare(row)}>{t('tl.delete', { id: row.id })}</button>}
     </article>)}</div>
     <div className="flex gap-4"><button disabled={!offset} onClick={() => { retire(); setOffset(Math.max(0, offset - limit)) }}>{t('common.previous')}</button><span>{t('vis.page', { page: displayNumber(Math.floor(offset / limit) + 1, t), total: displayNumber(Math.max(1, Math.ceil(total / limit)), t) })}</span><button disabled={offset + limit >= total} onClick={() => { retire(); setOffset(offset + limit) }}>{t('common.next')}</button></div>

@@ -8,6 +8,7 @@ All notable changes to O.D.I.N. are documented here.
 
 - Square: when a prepared stock addition waits because the product's starting count was set or changed, an administrator can answer on the Products page whether those pieces were already in the count: withdraw the addition, or keep it to send. Assemblies that were already waiting can be released the same way.
 - Square: an administrator can set or change a mapped product's starting count from the Square inventory panel on the Products page. ODIN reads the live count from Square and uses it.
+- Timelapses: a recording whose video failed because the video step ran out of time or was cut off by a restart can be tried again with Retry video, as long as its frames are still there.
 
 ### Changed
 

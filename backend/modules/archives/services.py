@@ -103,3 +103,13 @@ def confirm_recording_folder(engine, root, evidence, tid, version):
 def recording_removal_notices(db):
     from .timelapse_removal import removal_notices
     return removal_notices(db)
+
+
+def retryable_videos(db, items):
+    from .timelapse_retry import retryable_videos as eligible
+    return eligible(db, items)
+
+
+def retry_video(db, root, tid, evidence, public_fields):
+    from .timelapse_retry import retry_video as retry
+    return retry(db, root, tid, evidence, public_fields)

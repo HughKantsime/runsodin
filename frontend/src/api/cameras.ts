@@ -89,6 +89,8 @@ export const timelapses = {
     if (row.id !== id || !/^"[A-Za-z0-9_-]{1,64}"$/.test(etag)) throw new RequestFallback(t => t('tl.unverified'))
     return { row, etag }
   },
+  retryVideo: (id: number, signal?: AbortSignal): Promise<Timelapse> =>
+    fetchAPI(`/timelapses/${id}/retry-video`, { method: 'POST', signal, quiet: true }),
   restore: async (id: number, etag: string, signal?: AbortSignal): Promise<void> => {
     const response = await fetch(`/api/timelapses/${id}/restore`, { method: 'POST', credentials: 'include', signal, headers: { 'If-Match': etag } })
     if (!response.ok) throw await timelapseError(response)
