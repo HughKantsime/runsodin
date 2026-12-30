@@ -14,7 +14,7 @@ All notable changes to O.D.I.N. are documented here.
 - Adding a second Klipper (Moonraker), PrusaLink, OctoPrint, Ultimaker, Elegoo or Raise3D printer, changing its address or key, or deactivating it no longer needs a container restart. ODIN picks the change up within about 10 seconds.
 - The Jobs list now shows when a print started at the printer was matched to a library file by name, as the job's details already did.
 - With "Skip printers that have been offline for long" on, a printer that is switched off behind a smart plug set to "Switch on before a print" is no longer left out of planning.
-- Jobs: a job that waits because "Skip printers that have been offline for long" left out every printer that could run it now says so on the Jobs page.
+- Jobs: a job that waits because "Skip printers that have been offline for long" left out every printer that could run it now says so on the Jobs page, and the printer's card says that planning skips it and after how many hours offline.
 
 ## [2.14.0] - 2026-12-28
 

@@ -10,6 +10,7 @@ import PrinterRows from './PrinterRows'
 import { activePrint, nextJob, useNow, useFoundryQueue } from './data'
 import useCameraList from '../../hooks/useCameraList'
 import CameraView from './CameraView'
+import PlanningSkipNotice from '../printers/PlanningSkipNotice'
 import PauseCause, { PauseCauseSuppressed } from '../printers/PauseCause'
 
 export function usePrinterJobs() {
@@ -23,7 +24,10 @@ export function ManagedPrinter({ printer, children, selection }: { printer: Prin
   const now = useNow()
   const [editingRack, setEditingRack] = useState(false)
   const rack = isRackPrinter(printer)
-  return <PrinterCard showRecovery rackSlotsVisible={!editingRack} printer={printer} job={activePrint(printer, prints)} next={nextJob(printer, queue)} now={now} selection={selection} statusDetail={<PauseCause printer={printer} className="f-pause-cause" />}>
+  return <PrinterCard showRecovery rackSlotsVisible={!editingRack} printer={printer} job={activePrint(printer, prints)} next={nextJob(printer, queue)} now={now} selection={selection} statusDetail={<>
+    <PlanningSkipNotice printer={printer} />
+    <PauseCause printer={printer} className="f-pause-cause" />
+  </>}>
     <details className="f-management" onToggle={rack ? e => setEditingRack(e.currentTarget.open) : undefined}><summary>{t('floor.controls')}</summary><PauseCauseSuppressed.Provider value={true}>{(!rack || editingRack) && children}</PauseCauseSuppressed.Provider></details>
   </PrinterCard>
 }

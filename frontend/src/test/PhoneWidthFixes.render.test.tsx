@@ -83,6 +83,7 @@ import LiveUpdatesNotice from '../components/shared/LiveUpdatesNotice'
 import { FilamentSlotsPanel } from '../components/printers/PrinterPanels'
 import SlotTile from '../components/foundry/SlotTile'
 import PrinterCard from '../components/foundry/PrinterCard'
+import { ManagedPrinter } from '../components/foundry/PrinterSurfaces'
 import { libraryFolders } from '../api/libraryFolders'
 import { FolderDialog } from '../components/jobs/LibraryFolderPicker'
 import TimelineJobDetail from '../components/jobs/TimelineJobDetail'
@@ -1949,6 +1950,28 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
         expect(await page.getByText('The printer is paused. Wait until the print has finished.').count()).toBe(2)
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       }
+    } finally { await page.close() }
+  })
+
+  it.each(['classic', 'foundry'])('%s planning skip notice wraps at 320px', async family => {
+    document.documentElement.dataset.themeFamily = family
+    const printer = { id: 3, name: 'Printer', api_type: 'bambu', gcode_state: 'OFFLINE', connection_issue: 'auth',
+      planning_skipped_hours: 720, filament_slots: [], tags: [] } as any
+    const controls = <ClassicPrinterCard printer={printer} allFilaments={[]} spools={[]} onDelete={noop}
+      onToggleActive={noop} onUpdateSlot={noop} onEdit={noop} onSyncAms={async () => {}} />
+    const view = mount(family === 'foundry' ? <ManagedPrinter printer={printer}>{controls}</ManagedPrinter> : controls)
+    const page = await browser.newPage({ viewport: { width: 320, height: 640 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      await page.setContent(`<!doctype html><html data-theme-family="${family}"><style>${css}</style><body class="p-4">${view.container.innerHTML}</body></html>`)
+      const line = page.getByText('Planning skips this printer: offline for more than 720 hours.')
+      expect(await line.isVisible()).toBe(true)
+      expect(await line.evaluate(el => {
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        return range.getClientRects().length > 1 && el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight
+      })).toBe(true)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     } finally { await page.close() }
   })
 

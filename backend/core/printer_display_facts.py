@@ -392,7 +392,8 @@ def slot_nozzles(observed):
 def enrich_printer_facts(db, printers, actor, *, print_plan=None, settings=None):
     """Attach visible printer facts. Optional settings map keys to raw stored text."""
     from core.rbac import check_org_write
-    from modules.jobs.services import last_print_outcomes, not_before, recovery_printers
+    from core.scheduler_settings import get_skip_offline_hours
+    from modules.jobs.services import last_print_outcomes, not_before, planning_skipped_hours, recovery_printers
     from modules.printers.ams_humidity import active_drying
     ids = [p.id for p in printers]
     try:
@@ -410,6 +411,7 @@ def enrich_printer_facts(db, printers, actor, *, print_plan=None, settings=None)
     from modules.printers.plate_clear import plate_clear_states
     from core import printer_availability
     now = not_before.now_utc()
+    offline_hours = get_skip_offline_hours(db)
     schedules = printer_availability.load(db, ids, now, now)
     outcomes = last_print_outcomes(db, printers, actor)
     plate_states = plate_clear_states(db, printers, actor, print_plan=print_plan, stored=stored, settings=settings,
@@ -419,6 +421,7 @@ def enrich_printer_facts(db, printers, actor, *, print_plan=None, settings=None)
         printer.org_write_allowed = check_org_write(actor, printer.org_id)
         printer.last_print_outcome = outcomes.get(printer.id)
         printer.plate_clear = plate_states[printer.id]
+        printer.planning_skipped_hours = planning_skipped_hours(printer, now, offline_hours)
         printer.availability = printer_availability.state(schedules.get(printer.id), now)
         observed = facts.get(printer.id, {})
         printer.slot_nozzles = slot_nozzles(observed) if has_slot_nozzles(printer) else {}
