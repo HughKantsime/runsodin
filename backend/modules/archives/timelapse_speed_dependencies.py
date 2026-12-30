@@ -35,9 +35,53 @@ def _completed_speed_source(db,op,validate):
 def completed_speed_source(db,op):
     return _completed_speed_source(db,op,lambda row:operation(db,row))
 
-def _physical_partition(db,lifetime,ops):
+def _graph_validator(view):
+    """Supply B300a's checks only the domains fetched and locked by this view."""
+    from functools import cache
+    from core.timelapse_frame_retirement import bind
+    from core.timelapse_publication_bulk import _operation
+    from core.timelapse_publication_schema import bindings, retained
+    from core.timelapse_publication_validation import one, version
+
+    @cache
+    def mapping(nonce):
+        return version(view, nonce)
+
+    @cache
+    def binding(nonce):
+        record = one(view, bindings, 'lifetime_nonce', nonce)
+        return record, bind(view, record)
+
+    counts = {nonce: len(view.indices.get(('pub_result', nonce), ()))
+              for nonce in view.domains.get((publications.name, 'nonframe_result_nonce'), ())}
+    references = {row['version_nonce']: row for row in view._values(retained)}
+    frames, outputs = {}, {}
+    for space, number in view.domains.get((publications.name, 'frame_pair'), ()):
+        prior = view.indices.get(('pub_frame', (space, number)))
+        if prior:
+            frames.setdefault(space, {})[number] = prior[0]
+            identifier = prior[0]['operation_id']
+            output = view.indices.get(('facts_role', (identifier, 'output')))
+            if output:
+                outputs[identifier] = output[0]
+
+    def originals(space):
+        return frames.get(space, {}), outputs
+
+    def validate(row):
+        view._check()
+        identifier = row['operation_id']
+        if identifier not in view.domains.get((facts.name, 'operation_id'), ()):
+            _refuse('phase_uncertain')
+        _operation(row, view.indices.get(('facts_op', identifier), ()),
+                   (mapping, binding, counts, originals, references))
+    return validate
+
+
+def _physical_partition(db,lifetime,ops,*,bulk=False):
     """Keep every related row fenced; return only exact physical owners."""
     owned=[];outgoing=[];validated={}
+    check = _graph_validator(db) if bulk else lambda row: operation(db, row)
     def validate(row):
         # One owned call/snapshot only: no session/global cache or reuse after
         # transaction/refresh. Shared prior publications still get row locks.
@@ -45,7 +89,7 @@ def _physical_partition(db,lifetime,ops):
         if identifier in validated:
             if validated[identifier]!=row:_refuse('phase_uncertain')
             return
-        operation(db,row);validated[identifier]=dict(row)
+        check(row);validated[identifier]=dict(row)
     for op in ops:
         if op['state']=='abandoned':continue
         validate(op)
@@ -59,11 +103,11 @@ def _physical_partition(db,lifetime,ops):
     return owned,outgoing
 
 
-def physical_partition(db,lifetime,ops,*,scope=None):
+def physical_partition(db,lifetime,ops,*,scope=None,bulk=False):
     from modules.archives.timelapse_snapshot_graph import SnapshotGraphReadView,GraphFenceScope
     if type(scope) is not GraphFenceScope:_refuse('unknown_authority')
     scope.check(db)
     if not ops:return [],[]
     view=SnapshotGraphReadView(db,ops,scope=scope,lifetime=lifetime)
-    try:return _physical_partition(view,lifetime,ops)
+    try:return _physical_partition(view,lifetime,ops,bulk=bulk)
     finally:view.close()

@@ -63,7 +63,8 @@ class DrainFilesystem:
         if set(unlinks)-{row['object_index'] for row in present}:_refuse('phase_uncertain')
         if sum(row['byte_count'] for row in present if row['kind']=='file')>MAX_BYTES:_refuse('manifest_limit')
         self.original_roots=[row for row in plan if row['relative_path'].rpartition('/')[0] not in by_path]
-        if any(row['state']=='originally_absent' and row not in self.original_roots for row in plan):_refuse('phase_uncertain')
+        self.by_path=by_path
+        if any(row['state']=='originally_absent' and row['relative_path'].rpartition('/')[0] in by_path for row in plan):_refuse('phase_uncertain')
 
     @contextmanager
     def external_directory(self,path):
@@ -82,8 +83,14 @@ class DrainFilesystem:
                 self.stable_directory(self.entry(parent,name,path),expected)
             finally:os.close(descriptor)
 
-    def originals_absent(self):
-        for row in self.original_roots:
+    def original_root(self,row):
+        # A staged tree is absent at its outermost original edge.
+        while (parent := self.by_path.get(row['relative_path'].rpartition('/')[0])) is not None:
+            row=parent
+        return row
+
+    def originals_absent(self,target=None):
+        for row in self.original_roots if target is None else (self.original_root(target),):
             parts=_parts(row['relative_path'])
             with self.external_directory('/'.join(parts[:-1])) as parent:
                 if self.entry(parent,parts[-1],row['relative_path']) is not None:_refuse()
@@ -126,6 +133,6 @@ class DrainFilesystem:
         self.assert_absent(row)
         return 'absence_synced'
 
-    def assert_absent(self,row):
-        self.originals_absent()
+    def assert_absent(self,row,*,target_only=False):
+        self.originals_absent(row if target_only else None)
         if self.entry(self.quarantine_fd,row['quarantine_name'],row['relative_path']) is not None:_refuse()

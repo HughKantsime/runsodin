@@ -115,13 +115,15 @@ def verify_action(fs,row,*,action,snapshot):
             name=original_name if source else row['quarantine_name']
         elif action=='unlink':
             if fs.unlinks.get(row['object_index'],{}).get('phase')!='unlink_pending':_refuse('phase_uncertain')
-            fs.originals_absent();original_parent=None;original_name=None
-            for root in fs.original_roots:
-                parts=_parts(root['relative_path'])
-                pinned=_pin_directory_chain(fs,'/'.join(parts[:-1]),stack,links,staging=False)
-                copied=os.dup(pinned);stack.callback(os.close,copied)
-                if fs.entry(copied,parts[-1],root['relative_path']) is not None:_refuse()
-                links.append((copied,parts[-1],root['relative_path'],None,None))
+            original_parent=None;original_name=None
+            # Preflight checks the whole batch. Pin this object's original
+            # edge through its own syscall, including any external parents.
+            root=fs.original_root(row)
+            parts=_parts(root['relative_path'])
+            pinned=_pin_directory_chain(fs,'/'.join(parts[:-1]),stack,links,staging=False)
+            copied=os.dup(pinned);stack.callback(os.close,copied)
+            if fs.entry(copied,parts[-1],root['relative_path']) is not None:_refuse()
+            links.append((copied,parts[-1],root['relative_path'],None,None))
             parent=fs.quarantine_fd;name=row['quarantine_name']
         else:_refuse('phase_uncertain')
         parent_copy=os.dup(parent);stack.callback(os.close,parent_copy)
@@ -162,10 +164,9 @@ def apply_verified_action(token,*,snapshot):
         os.fsync(token.original_parent);os.fsync(fs.quarantine_fd)
         if fs.entry(fs.quarantine_fd,row['quarantine_name'],row['relative_path'])!=opened:_refuse()
         return opened.ctime_ns
-    fs.originals_absent()
     _check_parent_links(token)
     if token.value is not None:
         if row['kind']=='file':os.unlink(token.name,dir_fd=token.parent)
         else:os.rmdir(token.name,dir_fd=token.parent)
-    os.fsync(fs.quarantine_fd);fs.assert_absent(row)
+    os.fsync(fs.quarantine_fd);fs.assert_absent(row,target_only=True)
     return 'absence_synced'

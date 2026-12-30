@@ -69,21 +69,28 @@ def test_durable_multiple_pending_restart_keeps_directory_dependencies(prepared_
 
 @pytest.mark.parametrize('position',['first','middle','last'])
 def test_fresh_authority_before_first_middle_last_file_apply(prepared_source,monkeypatch,position):
+    # Two batches of frames (2 + 1), then the top-level video.
+    monkeypatch.setattr(service,'BATCH_SIZE',2)
     engine,root,tid,_,nonce=prepared_source;prepare(prepared_source)
-    with Session(engine) as db:n=db.execute(text("SELECT count(*) FROM timelapse_retirement_objects WHERE kind='file' AND state='planned'")).scalar_one()
-    target={'first':1,'middle':n//2+1,'last':n}[position];verify=service.verify_action;seen=[];fired=[]
+    target={'first':1,'middle':2,'last':3}[position]
+    apply=service._apply_batch;verify=service.verify_action;seen=[];fired=[]
+    def count(batch,plan,fs,indices,action,budget):
+        if action=='rename':seen.append(indices)
+        return apply(batch,plan,fs,indices,action,budget)
     def changed(fs,row,**kwargs):
         token=verify(fs,row,**kwargs)
-        if kwargs['action']=='rename' and row['kind']=='file':
-            seen.append(row['object_index'])
-            if len(seen)==target:
-                with engine.begin() as c:c.execute(text('UPDATE timelapse_retirements SET revision=revision+1'))
-                fired.append(row['object_index'])
+        if len(seen)==target and row['object_index']==seen[-1][-1]:
+            with engine.begin() as c:c.execute(text('UPDATE timelapse_retirements SET revision=revision+1'))
+            fired.append(row['object_index'])
         return token
+    monkeypatch.setattr(service,'_apply_batch',count)
     monkeypatch.setattr(service,'verify_action',changed)
     with pytest.raises(service.RetirementUnavailable):service.retire_sealed_lifetime(engine,root,tid,credential(engine),expected_nonce=nonce)
     assert len(seen)==target and fired
-    with Session(engine) as db:assert db.execute(text('SELECT phase FROM timelapse_retirement_moves WHERE object_index=:i'),{'i':fired[0]}).scalar_one()=='rename_pending'
+    with Session(engine) as db:
+        phases=dict(db.execute(text('SELECT object_index,phase FROM timelapse_retirement_moves')).all())
+    assert all(phases[i]=='rename_pending' for i in seen[-1])
+    assert all(phases[i]=='staged' for group in seen[:-1] for i in group)
 
 
 @pytest.mark.parametrize('kind',['files','unlinks'])
@@ -113,6 +120,7 @@ def test_batch_commit_uncertainty_emits_no_handoff_and_restarts(prepared_source,
 
 
 def test_admission_reduction_matches_actual_sealed_object_counts(prepared_source,monkeypatch):
+    monkeypatch.setattr(service,'BATCH_SIZE',2)
     engine,root,tid,_,nonce=prepared_source;prepare(prepared_source)
     with Session(engine) as db:
         physical=db.execute(text("SELECT count(*) FROM timelapse_retirement_objects WHERE state<>'originally_absent'")).scalar_one()
@@ -121,6 +129,11 @@ def test_admission_reduction_matches_actual_sealed_object_counts(prepared_source
     def counted(*args,**kwargs):calls.append(bool(kwargs.get('lock')));return load(*args,**kwargs)
     monkeypatch.setattr(service,'_load',counted)
     assert service.retire_sealed_lifetime(engine,root,tid,credential(engine),expected_nonce=nonce).state=='complete'
-    assert len(calls)==4*physical+directories+5
+    from math import ceil
+    batches=lambda count:ceil(count/service.BATCH_SIZE)
+    # Files are admitted together. Frame files and video have different
+    # depths, directories need admission after children, then three drain steps.
+    files=physical-directories
+    expected=3+batches(files)+batches(files-1)+batches(1)+2*batches(directories)+4*batches(physical)
+    assert len(calls)==expected<4*physical+directories+5
     assert calls.count(False)==1
-    assert (6*physical+3)-len(calls)==(physical-directories-1)+(physical-1)>0
