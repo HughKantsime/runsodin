@@ -30,7 +30,9 @@ def keyed_rows(db, statement, key, identifiers):
                      .columns(lookup_key=String).cte('requested', recursive=True))
         query = statement.add_columns(requested.c.lookup_key.label('requested')).join_from(
             key.table, requested, key == requested.c.lookup_key)
-        with db.execute(query) as result:
+        # Each batch length produces distinct VALUES text. Avoid retaining each
+        # compiled variant in the long-lived capture worker's engine cache.
+        with db.execute(query, execution_options={'compiled_cache': None}) as result:
             names = tuple(result.keys())
             for row in result:
                 record = dict(zip(names, row))

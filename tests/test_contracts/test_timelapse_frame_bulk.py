@@ -47,6 +47,20 @@ def test_keyed_rows_names_requested_keys(native_engine):
         assert 'column1' not in sql and 'JOIN (VALUES' not in sql
 
 
+def test_keyed_rows_do_not_fill_compiled_cache(native_engine):
+    history(native_engine, 'complete')
+    key = publications.c.operation_id
+    with native_engine.connect() as db:
+        native_engine.clear_compiled_cache()
+        ids = ['frame-op']
+        for size in range(1, 41):
+            assert list(keyed_rows(db, select(key), key, ids)) == [
+                ('frame-op', {'operation_id': 'frame-op'})]
+            # No compiled entries, regardless of the number of VALUES slots.
+            assert len(native_engine._compiled_cache) == 0
+            ids.append(f'missing-{size}')
+
+
 def test_keyed_rows_across_three_chunks(native_engine):
     history(native_engine, 'complete')
     key = publications.c.operation_id
@@ -233,6 +247,17 @@ def test_duplicate_agreement(native_engine, line):
 def capture(writer):
     service, tid, _, nonce = writer
     return service.capture_frame(77, tid, nonce=nonce, job_id=444)
+
+
+def test_capture_compiled_cache_stabilizes(frame_writer, review_db):
+    engine = review_db.get_bind()
+    engine.clear_compiled_cache()
+    for _ in range(3):
+        assert capture(frame_writer)
+    warmed = len(engine._compiled_cache)
+    for _ in range(27):
+        assert capture(frame_writer)
+    assert len(engine._compiled_cache) == warmed
 
 
 def test_capture_statement_count(frame_writer, review_db):
