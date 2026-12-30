@@ -43,6 +43,17 @@ def test_freeze_refuses_nonprefix_base(released, monkeypatch):
         freeze.build('owned', '2.3.0', 60, 57, migration=tail[-1])
 
 
+def test_wrapper_preserves_larger_numbers_containing_the_base_era():
+    source = 'file.read(1048576), 2104, era=1040, restore1040'
+    assert freeze._wrapper(source, 119, 104) == source
+
+
+@pytest.mark.parametrize('leftover', ['era=104', '(104)', 'Preserved104', 'restore104', ' 104 '])
+def test_wrapper_refuses_base_era_left_after_substitution(leftover):
+    with pytest.raises(freeze.FreezeError, match='Wrapper still names era 104'):
+        freeze._check_wrapper(leftover, 104)
+
+
 def test_generated_child_temp_is_private_only_in_future_eras(tmp_path, monkeypatch):
     import json
     from pathlib import Path
@@ -116,6 +127,16 @@ def test_released104_controls_reproduce_fourteen_migrations_on_the_090_base():
         assert raw == (freeze.SCHEMA / 'preserved104' / name).read_bytes()
     additions = sorted(set(manifest['ledger_ids']) - set(freeze.base_manifest(90)['ledger_ids']))
     assert len(additions) == 14 and additions[0] == 'python:091-timelapse-frame-retirement'
+    assert '{' + ', '.join(repr(item) for item in additions) + '}' in frozen['integrity.py'].decode()
+
+
+def test_released119_controls_reproduce_fifteen_migrations_on_the_104_base():
+    manifest = freeze.base_manifest(119)
+    frozen = freeze.control_files(manifest, 119, 104, migration='python:119-printer-connection-issue')
+    for name, raw in frozen.items():
+        assert raw == (freeze.SCHEMA / 'preserved119' / name).read_bytes()
+    additions = sorted(set(manifest['ledger_ids']) - set(freeze.base_manifest(104)['ledger_ids']))
+    assert len(additions) == 15 and additions[0] == 'python:105-pctg'
     assert '{' + ', '.join(repr(item) for item in additions) + '}' in frozen['integrity.py'].decode()
 
 

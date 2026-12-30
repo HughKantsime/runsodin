@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 CONCURRENCY = 3
 ERAS = ('era25', 'era26', 'era27')
-RELEASES = ('released060', 'released062', 'released065', 'released066', 'released086', 'released090', 'released104',
+RELEASES = ('released060', 'released062', 'released065', 'released066', 'released086', 'released090', 'released104', 'released119',
             'released057', 'released056')
 PREVIOUS = 'previous-release'
 

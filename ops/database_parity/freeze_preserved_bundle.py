@@ -247,14 +247,21 @@ def check_package(base=None):
 '''
 
 
+def _check_wrapper(text, base_era):
+    # A read size such as 1048576 is unrelated to era 104.
+    if (re.search(rf'(?<!\d){base_era:03}(?!\d)', text) or
+            f'({base_era})' in text or re.search(rf'era={base_era}(?!\d)', text)):
+        raise FreezeError(f'Wrapper still names era {base_era}')
+
+
 def _wrapper(text, era, base_era):
     """Adapt a base wrapper file: names, action, and the era on both ends of the acknowledgement."""
     new, old = f'{era:03}', f'{base_era:03}'
     for prefix in ('Preserved', 'preserved', 'released', 'restore'):
-        text = text.replace(prefix + old, prefix + new)
-    text = text.replace(f'({base_era})', f'({era})').replace(f'era={base_era}', f'era={era}')
-    if old in text or f'({base_era})' in text or f'era={base_era}' in text:
-        raise FreezeError(f'Wrapper still names era {base_era}')
+        text = re.sub(rf'{prefix}{old}(?!\d)', prefix + new, text)
+    text = text.replace(f'({base_era})', f'({era})')
+    text = re.sub(rf'era={base_era}(?!\d)', f'era={era}', text)
+    _check_wrapper(text, base_era)
     return text
 
 
