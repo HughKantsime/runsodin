@@ -52,7 +52,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
-- Timelapses: deleting a recording no longer takes time that grows with the square of its length; a recording of an ordinary print is deleted in one go.
+- Timelapses: deleting a recording is much faster, and the time no longer grows with the square of its length. A long recording can still need more than one try; each try continues where the last one stopped.
 - Timelapses: capturing a frame slows down much less as a recording grows, so long prints keep closer to the interval you set and hold up other printers' recordings less.
 - Settings > Vigil AI: a detection model that has been verified now stays "ready" during a print. Before, its reported readiness dropped back to "loaded; inference not yet verified" after every once-a-minute recheck until the next frame was analysed.
 - Alerts raised by a printer monitor or the camera watcher (printer errors, finished and failed prints, camera detections) now reach open pages at once and are sent to MQTT republish when it is switched on. Before, only alerts raised by an action in the web app did.
