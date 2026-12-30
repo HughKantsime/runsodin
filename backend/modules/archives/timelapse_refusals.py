@@ -1,4 +1,4 @@
-"""Stable, rate-limited diagnostics for the capture daemon's encode attempts."""
+"""Stable, rate-limited diagnostics for the capture daemon's capture and encode attempts."""
 import logging
 from collections import OrderedDict
 from threading import Lock
@@ -19,17 +19,17 @@ class EncodeUnavailable(ValueError):
         self.warn = warn
 
 
-def warn_refusal(timelapse_id, reason):
+def warn_refusal(timelapse_id, reason, *, action="encode"):
     try:
         with _recent_lock:
             now = monotonic()
             while _recent and next(iter(_recent.values())) <= now - _DAY:
                 _recent.popitem(last=False)
-            key = (timelapse_id, reason)
+            key = (timelapse_id, action, reason)
             if key in _recent:
                 return
             _recent[key] = now
-        log.warning("Timelapse %s encode refused: %s", timelapse_id, reason)
+        log.warning("Timelapse %s %s refused: %s", timelapse_id, action, reason)
     except Exception:
-        # A diagnostic failure must not interrupt the encode.
+        # A diagnostic failure must not interrupt the operation.
         return False

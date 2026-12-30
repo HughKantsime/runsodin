@@ -117,6 +117,14 @@ def test_refusal_clock_is_per_id_and_reason_and_expires_at_24h(monkeypatch, capl
                                'Timelapse 1 encode refused: frame_mismatch', 'Timelapse 1 encode refused: job_missing']
 
 
+def test_refusal_clock_is_per_action(caplog):
+    for _ in range(2):
+        timelapse_refusals.warn_refusal(1, 'job_missing', action='capture')
+        timelapse_refusals.warn_refusal(1, 'job_missing')
+    assert caplog.messages == ['Timelapse 1 capture refused: job_missing',
+                               'Timelapse 1 encode refused: job_missing']
+
+
 def test_concurrent_refusals_expire_and_log_each_key_once(monkeypatch, caplog):
     clock = [0]
     monkeypatch.setattr(timelapse_refusals, 'monotonic', lambda: clock[0])
