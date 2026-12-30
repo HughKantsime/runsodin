@@ -192,6 +192,8 @@ class Clock(datetime):
     def now(cls, tz=None):
         return CLOCK['now'] if tz is None else CLOCK['now'].astimezone(tz)
 from modules.printers.monitors import mqtt_job_lifecycle, mqtt_printer
+from core import pending_print_ends
+pending_print_ends.datetime = Clock
 mqtt_job_lifecycle.datetime = Clock
 mqtt_printer.ws_push = lambda *a, **k: None
 mqtt_printer.mqtt_republish = None

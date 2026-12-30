@@ -34,6 +34,7 @@ from sqlalchemy import text
 from modules.printers.monitors.live_state import interrupt, stage_idle
 from modules.printers.monitors import connection_issue
 from modules.printers import firmware
+from core import pending_print_ends
 from core.printer_presence import bed_reading, record_online_heartbeat
 from core.db import live_engine as engine
 from core.db_compat import sql
@@ -142,6 +143,8 @@ class OctoPrintMonitorThread(threading.Thread):
 
     def _try_dispatch(self):
         """Attempt auto-dispatch of next scheduled job after print completes."""
+        if pending_print_ends.defer_dispatch(self.printer_id, self._try_dispatch):
+            return
         try:
             time.sleep(5)
             from modules.printers.quiet_dispatch import dispatch_after_idle
@@ -173,6 +176,9 @@ class OctoPrintMonitorThread(threading.Thread):
     def _process_status_locked(self, status):
         """Process polled status: update DB, detect transitions, push events."""
         import modules.notifications.event_dispatcher as printer_events
+        starting = status.internal_state in ('PRINTING', 'PAUSED')
+        if not pending_print_ends.retry(self.printer_id, starting=starting) and starting:
+            return
 
         # ----------------------------------------------------------
         # 0. Not a reading: record it, change nothing else

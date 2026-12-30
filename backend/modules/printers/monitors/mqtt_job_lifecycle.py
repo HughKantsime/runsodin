@@ -422,7 +422,7 @@ def record_job_ended(
     state: dict,
     start_spool_weights: dict,
     dispatch_alert_fn,
-    *, tray_evidence_incomplete: bool = False,
+    *, tray_evidence_incomplete: bool = False, observed_end=None,
 ) -> Optional[int]:
     """
     Record a print job ending, update care counters, dispatch alerts.
@@ -441,6 +441,7 @@ def record_job_ended(
         The final linked_job_id (may differ from input if a new jobs record was created).
     """
     import modules.notifications.event_dispatcher as printer_events
+    monitored = observed_end is not None
     error_code = state.get('print_error') if status == 'failed' else None
     committed_completion = False
     completion_job_id = None
@@ -459,7 +460,7 @@ def record_job_ended(
                          f"(status={existing[0]}), skipping duplicate end")
                 return linked_job_id
 
-            observed_end = datetime.now(timezone.utc)
+            observed_end = observed_end or datetime.now(timezone.utc)
             now_utc = observed_end.strftime('%Y-%m-%d %H:%M:%S')
 
             # Calculate duration
@@ -685,6 +686,8 @@ def record_job_ended(
     except ProductionLinkageChanged:
         raise
     except Exception:
+        if monitored:
+            raise
         log.error("[%s] Failed to record job end; reconciliation required", printer_name)
         return linked_job_id
     finally:

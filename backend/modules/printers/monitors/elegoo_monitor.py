@@ -188,6 +188,10 @@ class ElegooMonitorThread(threading.Thread):
     def _process_status_locked(self, status):
         """Process status update — detect transitions, update DB, push events."""
         import modules.notifications.event_dispatcher as printer_events
+        from core import pending_print_ends
+        starting = status.internal_state in ('PRINTING', 'HEATING', 'HOMING', 'LEVELING')
+        if not pending_print_ends.retry(self.printer_id, starting=starting) and starting:
+            return
 
         # ----------------------------------------------------------
         # 1. Detect state transitions via printer_events.py

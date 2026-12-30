@@ -367,8 +367,12 @@ def run_legacy(start_all, stop_event, label, log=None):
 
 def run_monitor_process(engine, load_inventory, factory, start_all, label, stop_event, log=None):
     """Restart retirement when the license fleet lock is enabled; otherwise unchanged behaviour."""
-    if license_lock.enabled():
-        from core.monitor_bootstrap import bootstrap_monitor_authority
-        bootstrap_monitor_authority()  # start_all does this itself on the legacy path
-        return monitor_loop(engine, load_inventory, factory, label, stop_event, log)
-    return run_legacy(start_all, stop_event, label, log)
+    from core import pending_print_ends
+    try:
+        if license_lock.enabled():
+            from core.monitor_bootstrap import bootstrap_monitor_authority
+            bootstrap_monitor_authority()  # start_all does this itself on the legacy path
+            return monitor_loop(engine, load_inventory, factory, label, stop_event, log)
+        return run_legacy(start_all, stop_event, label, log)
+    finally:
+        pending_print_ends.flush()

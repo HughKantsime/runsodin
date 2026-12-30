@@ -302,10 +302,23 @@ def handle_status(self, status, generation, runtime):
             # report there is. A start waits for the tail: its snapshot is first-start evidence,
             # and a first packet can be a print already under way.
             refresh_ams_remain(self)
+        from core import pending_print_ends
+        if pending_print_ends.pending(self.printer_id):
+            # Recovery can also have scheduled this end. Never infer a different
+            # outcome from a later IDLE, or resume the old row on a new RUNNING.
+            starting = gcode_state in ('RUNNING', 'PAUSE')
+            recovery_due = self._recovery_pending and runtime.time.time() >= self._recovery_retry_at
+            if not self._recovery_pending or recovery_due or starting:
+                # Hand off subsequent retries to the print-end schedule alone.
+                self._recovery_pending = False
+                self._recovery_failures = 0
+                pending_print_ends.retry(self.printer_id, starting=starting, force=recovery_due)
         # A question owns only physical bookkeeping. Telemetry continues below,
         # while start, progress and HMS terminal writers have no row authority.
         from modules.printers.monitors.restart_question import handle as handle_restart_question
-        question_waiting = bool(gcode_state and not self._current_job_id and handle_restart_question(self, runtime))
+        question_waiting = bool(gcode_state and not self._current_job_id
+                                and not pending_print_ends.pending(self.printer_id)
+                                and handle_restart_question(self, runtime))
         self._restart_blocks_rows = question_waiting
         if question_waiting:
             self._pending_running_state = None
@@ -429,7 +442,7 @@ def handle_status(self, status, generation, runtime):
                     self.printer_id, incoming_hms, observed_filename=observed_filename,
                     expected_print_job_id=expected_print_job_id,
                     **report_evidence, **({'quiet_unknown': True} if quiet else {}),
-                    **({'withhold_row_writes': True} if question_waiting else {}),
+                    **({'withhold_row_writes': True} if question_waiting or pending_print_ends.pending(self.printer_id) else {}),
                     tray_evidence_incomplete=(getattr(self, '_tray_attempt_id', None) == expected_print_job_id
                                               and bool(getattr(self, '_pending_attempt_trays', ()))))
             except Exception:
