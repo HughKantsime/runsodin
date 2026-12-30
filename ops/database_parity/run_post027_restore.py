@@ -147,7 +147,7 @@ def prove(root, staging, source, name, prefix, baseline, receipt, started):
         if (root / relative).is_file():
             shutil.copy2(root / relative, target)
     # Released sources come from Git objects, independent of each bundle under proof.
-    for era in ('056', '057', '060', '062', '065', '066', '086', '090', '104'):
+    for era in ('056', '057', '060', '062', '065', '066', '086', '090', '104', '119'):
         receipt['released'+era+'_commit'] = json.loads((root / ('backend/core/schema/preserved'+era+'/manifest.json')).read_text())['source_commit']
         released = source / ('released'+era)
         released.mkdir(parents=True)
@@ -225,7 +225,8 @@ def prove(root, staging, source, name, prefix, baseline, receipt, started):
         '-e', 'POST027_RELEASED066_SOURCE=/source/released066/backend',
         '-e', 'POST027_RELEASED086_SOURCE=/source/released086/backend',
         '-e', 'POST027_RELEASED090_SOURCE=/source/released090/backend',
-        '-e', 'POST027_RELEASED104_SOURCE=/source/released104/backend', receipt['candidate_image'],
+        '-e', 'POST027_RELEASED104_SOURCE=/source/released104/backend',
+        '-e', 'POST027_RELEASED119_SOURCE=/source/released119/backend', receipt['candidate_image'],
         '-c', 'exec runuser -u odin -- python /source/ops/database_parity/post027_restore_native.py'],
         'native', started, staging / 'post027-restore-native-stdout.log')
     receipt['native_returncode'] = returncode

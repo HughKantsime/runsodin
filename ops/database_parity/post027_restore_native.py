@@ -383,6 +383,105 @@ def verify_released104_data(connection):
                                    "WHERE id=:id"), {'id':'c'*32}).one() == (1, 2, 5, '{}')
 
 
+RELEASED119_MIGRATIONS = (
+    'python:105-pctg', 'python:106-printer-availability', 'python:107-plug-energy-source',
+    'python:108-system-alert-type', 'python:109-printer-pause-log', 'python:110-slot-reports',
+    'python:111-traceability-fields', 'python:112-filament-corrections', 'python:113-plate-plans',
+    'python:114-ams-evidence-v2', 'python:115-drop-folders', 'python:116-job-name-match',
+    'python:117-restricted-print-names', 'python:118-power-circuits', 'python:119-printer-connection-issue',
+)
+RELEASED119_CHECKS = (
+    '106_printer_availability', '109_printer_pause_log', '110_slot_reports', '111_traceability_fields',
+    '112_filament_corrections', '113_plate_plans', '114_ams_evidence_v2', '115_drop_folders',
+    '118_power_circuits', '119_printer_connection_issue',
+)
+
+
+RELEASED119_ARCHIVE_SOURCE = '''
+import importlib,json,os,sys
+import core
+from sqlalchemy import text
+from core.database_config import create_database_engine
+from core.schema import bootstrap_database
+from core.schema.bootstrap import POST027_MIGRATIONS
+
+assert core.__file__.startswith(sys.argv[1]) and '/preserved' not in core.__file__,core.__file__
+assert POST027_MIGRATIONS[-16][0] == 'python:104-timelapse-removal'
+assert tuple(mid for mid,_ in POST027_MIGRATIONS[-15:]) == RELEASED119_MIGRATIONS
+engine = create_database_engine(os.environ['DATABASE_URL'],role='restore',password_file=os.environ['DATABASE_PASSWORD_FILE'])
+bootstrap_database(engine)
+with engine.begin() as c:
+    c.execute(text("INSERT INTO system_config(key,value) VALUES('historical_marker',:v)"), {'v':json.dumps('source119')})
+    c.execute(text("INSERT INTO printers(id,name,connection_issue,connection_issue_at) "
+                   "VALUES(990119,'Released 119','auth','2026-12-01 09:15:00')"))
+    c.execute(text("INSERT INTO printer_availability(printer_id,enabled,runs_past_end,weekly,updated_at) "
+                   "VALUES(990119,TRUE,TRUE,:weekly,CURRENT_TIMESTAMP)"),
+              {'weekly':json.dumps({'mon':[['09:00','17:00']]})})
+    c.execute(text("INSERT INTO printer_pause_log(printer_id,kind,occurred_at,gap_before,process) "
+                   "VALUES(990119,'paused',CURRENT_TIMESTAMP,1,'monitor109')"))
+    c.execute(text("INSERT INTO filament_slots(printer_id,slot_number,reported_type,reported_color_hex,edited_at) "
+                   "VALUES(990119,1,'PCTG','#103050',CURRENT_TIMESTAMP)"))
+    c.execute(text("INSERT INTO traceability_field_definitions(owner_id,field_key,label,kind,required,position,retired) "
+                   "VALUES(0,'batch','Batch number','text',1,2,0)"))
+    c.execute(text("INSERT INTO filament_corrections(id,archive_id,print_job_id,print_birth_nonce,recorded_usage_id,"
+                   "spool_id,grams_recorded,grams_corrected,balance_changed,note,corrected_at) "
+                   "VALUES(:id,990112,990111,:nonce,12,25,22.5,20.25,TRUE,'Reweighed',CURRENT_TIMESTAMP)"),
+              {'id':'a'*32, 'nonce':'b'*32})
+    c.execute(text("INSERT INTO plate_plans(id,name,printer_id,printer_model,bed_x_mm,bed_y_mm,spacing_mm,margin_mm,"
+                   "items_json,layout_json,revision,created_at,updated_at) "
+                   "VALUES('plan113','Parts',990119,'X1C',256,256,5,3,'[]','[]',2,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"))
+    c.execute(text("INSERT INTO ams_read_generations(generation_id,printer_id,configuration_key,runtime_incarnation,"
+                   "started_at,state,completed_at) VALUES(:gen,990119,:key,:runtime,'2026-12-01 09:00:00','ready',"
+                   "'2026-12-01 09:02:00')"), {'gen':'1'*32, 'key':'2'*64, 'runtime':'3'*32})
+    sequence = c.execute(text("INSERT INTO ams_report_packets(packet_id,generation_id,received_at,receipt_provenance) "
+                              "VALUES(:pid,:gen,'2026-12-01 09:01:00','db-clock-estimate-v1') RETURNING packet_sequence"),
+                         {'pid':'4'*32, 'gen':'1'*32}).scalar_one()
+    c.execute(text("INSERT INTO ams_report_trays(packet_sequence,slot_number,unit_id,tray_id,material_state,material) "
+                   "VALUES(:seq,1,0,0,'reported','PCTG')"), {'seq':sequence})
+    c.execute(text("INSERT INTO users(id,username,password_hash,role) VALUES(990115,'released115','fixture','viewer')"))
+    c.execute(text("INSERT INTO api_tokens(user_id,name,token_hash,token_prefix,scopes,arrival,printer_id,drop_folder,drop_hold) "
+                   "VALUES(990115,'Slicer','unusable','fixture',:scopes,'queue',990119,'parts',FALSE)"),
+              {'scopes':json.dumps(['submit:slicer'])})
+    c.execute(text("INSERT INTO power_circuits(id,name,limit_watts,created_at,updated_at) "
+                   "VALUES(990118,'Workshop',1800,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"))
+    c.execute(text("INSERT INTO power_circuit_printers(printer_id,circuit_id,print_watts) VALUES(990119,990118,350)"))
+    for name in RELEASED119_CHECKS:
+        importlib.import_module('core.schema.migrations.' + name).validate(c)
+    print(json.dumps(sorted(row[0] for row in c.execute(text('SELECT migration_id FROM odin_schema_migrations')))))
+engine.dispose()
+'''.replace('RELEASED119_MIGRATIONS', repr(RELEASED119_MIGRATIONS)).replace('RELEASED119_CHECKS', repr(RELEASED119_CHECKS))
+
+
+def verify_released119_data(connection):
+    from sqlalchemy import JSON, text
+
+    assert connection.execute(text("SELECT connection_issue,connection_issue_at='2026-12-01 09:15:00' "
+                                   "FROM printers WHERE id=990119")).one() == ('auth', True)
+    assert connection.execute(text("SELECT enabled,runs_past_end,weekly FROM printer_availability "
+                                   "WHERE printer_id=990119").columns(weekly=JSON)).one() == (
+        True, True, {'mon':[['09:00','17:00']]})
+    assert connection.execute(text("SELECT kind,gap_before,process FROM printer_pause_log "
+                                   "WHERE printer_id=990119")).one() == ('paused', 1, 'monitor109')
+    assert connection.execute(text("SELECT reported_type,reported_color_hex,edited_at IS NOT NULL FROM filament_slots "
+                                   "WHERE printer_id=990119 AND slot_number=1")).one() == ('PCTG', '#103050', True)
+    assert connection.execute(text("SELECT label,kind,required,position FROM traceability_field_definitions "
+                                   "WHERE owner_id=0 AND field_key='batch'")).one() == ('Batch number', 'text', 1, 2)
+    assert connection.execute(text("SELECT spool_id,grams_recorded,grams_corrected,balance_changed,note "
+                                   "FROM filament_corrections WHERE archive_id=990112")).one() == (
+        25, 22.5, 20.25, True, 'Reweighed')
+    assert connection.execute(text("SELECT printer_id,printer_model,spacing_mm,revision FROM plate_plans "
+                                   "WHERE id='plan113'")).one() == (990119, 'X1C', 5, 2)
+    assert connection.execute(text("SELECT t.slot_number,t.material_state,t.material,t.mechanically_ready "
+                                   "FROM ams_report_trays t JOIN ams_report_packets p USING(packet_sequence) "
+                                   "JOIN ams_read_generations g USING(generation_id) WHERE g.printer_id=990119")).one() == (
+        1, 'reported', 'PCTG', None)
+    assert connection.execute(text("SELECT printer_id,drop_folder,drop_hold FROM api_tokens "
+                                   "WHERE user_id=990115")).one() == (990119, 'parts', False)
+    assert connection.execute(text("SELECT c.name,c.limit_watts,p.print_watts FROM power_circuits c "
+                                   "JOIN power_circuit_printers p ON p.circuit_id=c.id "
+                                   "WHERE p.printer_id=990119")).one() == ('Workshop', 1800, 350)
+
+
 def restore_pre098_power_guard(c):
     """Recreate the empty predecessor for in-place upgrade tests."""
     from importlib import import_module
@@ -1127,6 +1226,64 @@ def main(root, timings, unit=None):
         assert not list(restore_artifacts.journal_dir(backups).glob('.odin-preserved104-*'))
         timings.finish()
         print('post027-native-released104-independent-archive-frozen-stage-validated-staged-applied-energy-orders-timelapse-library-drying-and-firmware-preserved-no-leftovers-pass', flush=True)
+
+    if unit == 'released119':
+        # Build the 2.14.0 archive independently of the bundle that must read it.
+        from core.schema import preserved119
+        released119 = os.environ['POST027_RELEASED119_SOURCE']
+        block = 'released119'
+        timings.start(block, 'create source database')
+        fresh('post027_released119').dispose()
+        db119 = server + '/post027_released119'
+        env119 = {**os.environ, 'DATABASE_URL': db119, 'PYTHONPATH': released119, 'PYTHONDONTWRITEBYTECODE': '1'}
+        timings.start(block, 'released-source bootstrap')
+        made119 = subprocess.run([sys.executable, '-c', RELEASED119_ARCHIVE_SOURCE, released119],
+                                 cwd=root, env=env119, capture_output=True, text=True, timeout=600)
+        assert made119.returncode == 0, made119.stderr[-4000:]
+        timings.start(block, 'verify source ledger')
+        ledger119 = set(json.loads(made119.stdout.strip().splitlines()[-1]))
+        assert ledger119 == preserved119.ledger_ids()
+        archive119 = root / 'released119.dump'
+        timings.start(block, 'pg_dump')
+        b._run_pg_tool(['pg_dump', '--format=custom', '--schema', 'public', '--no-owner', '--no-privileges',
+                        '--no-comments', '--file', str(archive119), '--dbname', db119], maintenance, str(credential), root)
+        timings.start(block, 'hash archive')
+        sha119 = b._sha256(archive119)
+        timings.start(block, 'identify archive')
+        routing = patch.object(stage, 'identify_contract', identify_future) if ledger119 >= set(post_ids) else nullcontext()
+        with routing:
+            assert stage.identify_contract(archive119, target, str(credential), root) is stage.PRESERVED119
+            before = marker()
+            timings.start(block, 'validate')
+            metadata = b.validate_postgres_restore(archive119, target, maintenance, **args)
+            assert metadata['sha256'] == sha119 and metadata['source_schema_version'] == 119
+            assert metadata['prepared_schema_version'] == current_era and marker() == before
+            timings.start(block, 'stage')
+            staged = b.stage_postgres_restore(archive119, target, maintenance, **args)
+            assert staged['candidate_sha256'] == sha119
+            timings.start(block, 'release sessions')
+            release_sessions(engine)
+            timings.start(block, 'apply')
+            result = b.apply_pending_postgres_restore(target, maintenance, acknowledgement=sha119, **args)
+            assert result['status'] == 'restored' and marker() == 'source119'
+        timings.start(block, 'verify restored data')
+        with engine.connect() as c:
+            assert set(c.execute(text('SELECT migration_id FROM odin_schema_migrations')).scalars()) == ledger119 | set(post_ids)
+            verify_released119_data(c)
+            for name in RELEASED119_CHECKS:
+                importlib.import_module('core.schema.migrations.'+name).validate(c)
+            validate_executables(c)
+        timings.start(block, 'repeat bootstrap 1')
+        again119 = bootstrap_database(engine)
+        assert again119['applied'] == []
+        timings.start(block, 'repeat bootstrap 2')
+        assert bootstrap_database(engine)['schema_fingerprint'] == again119['schema_fingerprint']
+        timings.start(block, 'check leftovers')
+        assert b._sha256(archive119) == sha119 and leftover() == 0
+        assert not list(backups.glob('.odin-preserved119-*')) and not list(backups.glob('.odin-upgraded029-*'))
+        assert not list(restore_artifacts.journal_dir(backups).glob('.odin-preserved119-*'))
+        timings.finish()
+        print('post027-native-released119-independent-archive-frozen-stage-validated-staged-applied-availability-pauses-slots-traceability-corrections-plans-ams-drop-folders-circuits-and-connection-issue-preserved-no-leftovers-pass', flush=True)
 
     if unit == 'released057':
         # Release 2.2.0 writes an independent archive, then exercises the frozen 057 stage.
