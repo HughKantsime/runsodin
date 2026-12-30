@@ -725,3 +725,8 @@ def discovered_camera_for_storage(url, configured_host, *, answering_ip=None, li
 def sync_discovered_cameras():
     from modules.printers.route_utils import sync_go2rtc_config_raw
     sync_go2rtc_config_raw()
+
+
+def request_inventory_flush(printer_id):
+    from modules.printers import monitor_commands
+    return monitor_commands.request_inventory_flush(printer_id)

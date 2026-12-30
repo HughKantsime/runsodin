@@ -18,7 +18,7 @@ from core.redaction import redact_urls
 from core.webhook_utils import _pin_dns, WebhookSSRFError
 from sqlalchemy import text
 
-from core.rbac import check_org_access
+from core.rbac import check_org_access, check_org_write
 from .spoolman_delivery import EARLIER_DELIVERY, DeliveryStopped, Outcome, spoolman_server_id, usage_request
 
 log = logging.getLogger("odin.api")
@@ -179,7 +179,7 @@ def deliver_spoolman_usage(spoolman_spool_id: int, grams: float, *, stop_event=N
 
 # Public transactional inventory graph boundary; callers own commit/rollback.
 from modules.inventory.slot_assignments import (
-    assign_slot, lock_slot_graph, unload_spool_graph, slot_integrity_report,
+    ams_slot_spool, refresh_slot_after_flush, authorize_ams_spool, assign_slot, lock_slot_graph, unload_spool_graph, slot_integrity_report,
 )
 from modules.inventory.stale_locations import repair_stale_locations
 
@@ -190,6 +190,33 @@ from modules.inventory.catalogue_slots import enrich_catalogue_slots
 from modules.inventory.bootstrap.services import backfill_catalogue_materials
 from modules.inventory.custom_fields import remove_org_custom_fields, spool_csv_custom_columns
 from modules.inventory.spool_tags import clear_org_on_spool_tags
+
+
+def flush_bambu_inventory(printer_ids, *, db=None, spool=None, current_user=None):
+    """Best effort before locking. The caller supplies authorized printer IDs and their API types."""
+    from modules.printers.services import request_inventory_flush
+    from modules.printers.models import Printer
+
+    printers = dict(printer_ids)
+    if spool is not None:
+        try:
+            source = spool.location_printer_id
+            if source is not None and source not in printers and check_org_write(current_user, spool.org_id, operate=True):
+                row = db.query(Printer.api_type, Printer.org_id, Printer.shared).filter(Printer.id == source).first()
+                if row and (check_org_write(current_user, row.org_id, operate=True) or row.shared):
+                    printers[source] = row.api_type
+        except Exception:
+            # The normal locked move still checks all associations and permissions.
+            pass
+    for pid, api_type in printers.items():
+        if api_type is not None and api_type.lower() != 'bambu':
+            continue
+        try:
+            if request_inventory_flush(pid) == 'accepted':
+                continue
+        except Exception:
+            pass
+        log.debug("AMS inventory flush unavailable for printer %s", pid)
 
 
 def spool_metric_lines(db, user, label):

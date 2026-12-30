@@ -10,7 +10,17 @@ import time
 from core.license_lock import LicenseLockError, require_send
 
 TIMEOUT = 4.0
+FLUSH_TIMEOUT = 2.0
 MAX_FRAME = 4096
+
+# SQLite PRAGMAs cannot bind parameters. Round down to preserve the deadline reserve.
+_SQLITE_FLUSH_WAITS = {
+    500: 'PRAGMA busy_timeout=500',
+    750: 'PRAGMA busy_timeout=750',
+    1000: 'PRAGMA busy_timeout=1000',
+    1250: 'PRAGMA busy_timeout=1250',
+    1500: 'PRAGMA busy_timeout=1500',
+}
 
 
 def _path():
@@ -110,11 +120,76 @@ def request_skip_state(printer_id):
         return None
 
 
+def request_inventory_flush(printer_id):
+    """Give the monitor one chance to save older observations before a spool change."""
+    try:
+        deadline = time.monotonic() + FLUSH_TIMEOUT
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(max(0, deadline - time.monotonic()))
+            conn.connect(_path())
+            frame = dict(printer_id=printer_id, action='flush_inventory', deadline=deadline)
+            conn.settimeout(max(0, deadline - time.monotonic()))
+            conn.sendall(json.dumps(frame).encode() + b'\n')
+            if _read(conn, deadline) == 'accepted':
+                return 'accepted'
+    except Exception:
+        pass
+    return 'unavailable'
+
+
+def _flush_inventory(monitor, deadline):
+    """Called under the same lock as handle_status, including while disconnected."""
+    if monitor._connection_retired:
+        return 'unavailable'
+    if getattr(monitor, '_pending_ams_report', None) is None:
+        return 'accepted'
+    # _stored_models can be populated before the first successful status commit.
+    if (not hasattr(monitor, '_stored_models') or not hasattr(monitor, '_heartbeat_attention')
+            or getattr(monitor, '_pending_rack_filaments', None)
+            or getattr(monitor, '_pending_unit_reports', None)):
+        return 'unavailable'
+
+    from copy import copy
+    from modules.printers.monitors import mqtt_printer as runtime
+    from modules.printers.monitors.mqtt_status import sync_pending_inventory
+    from modules.printers.monitors.nozzle_observations import p3c_identity
+    from modules.printers.printer_models import RACK_LAYOUTS, rack_layout, rack_model_identity
+
+    raw_pt = monitor._state.get('printer_type') or getattr(monitor, '_reported_model', '') or ''
+    # p3c_identity can remember a fresh model. Only the heartbeat may do that here.
+    override = p3c_identity(copy(monitor), monitor._stored_models)
+    if override:
+        raw_pt = getattr(monitor, '_fresh_model', None) or ''
+    elif rack_layout(raw_pt) == RACK_LAYOUTS['P3C']:
+        raw_pt = ''
+    if not isinstance(raw_pt, str):
+        raw_pt = ''
+    models = (override,) if override else (raw_pt, getattr(monitor, '_reported_model', None), *monitor._stored_models)
+    identity = rack_model_identity(*models)
+    rack = identity if identity is not None else getattr(monitor, '_rack_rows_stored', False)
+    if (rack and not identity) or deadline - time.monotonic() < 1.0:
+        return 'unavailable'
+
+    with runtime.get_db() as conn:
+        remaining = deadline - time.monotonic()
+        if remaining < 1.0:
+            return 'unavailable'
+        wait_ms = int((remaining - 0.5) * 1000)
+        if getattr(conn, '_postgres', False):
+            conn.execute("SELECT set_config('lock_timeout', ?, true)", (f'{wait_ms}ms',))
+        else:
+            step = max(ms for ms in _SQLITE_FLUSH_WAITS if ms <= wait_ms)
+            conn.execute(_SQLITE_FLUSH_WAITS[step])
+        committed = sync_pending_inventory(monitor, conn, runtime, rack, identity, models,
+                                           regular_heartbeat_due=False, force=True, deadline=deadline)
+        return 'accepted' if committed else 'unavailable'
+
+
 def execute(monitors, message):
     if not isinstance(message, dict):
         return 'refused'
     pid, action = message.get('printer_id'), message.get('action')
-    if type(pid) is not int or action not in ('light', 'resume', 'skip_objects', 'skip_state'):
+    if type(pid) is not int or action not in ('light', 'resume', 'skip_objects', 'skip_state', 'flush_inventory'):
         return 'refused'
     if action == 'light' and type(message.get('on')) is not bool:
         return 'refused'
@@ -128,9 +203,16 @@ def execute(monitors, message):
     monitor = monitors.get(pid)
     if monitor is None:
         return 'unavailable'
+    if action == 'flush_inventory':
+        from modules.printers.monitors.mqtt_printer import PrinterMonitor
+        if not isinstance(monitor, PrinterMonitor) or monitor._connection_retired:
+            return 'unavailable'
+        deadline = min(deadline, time.monotonic() + FLUSH_TIMEOUT)
     if not monitor._lock.acquire(timeout=max(0, deadline-time.monotonic())):
         return 'unknown'
     try:
+        if action == 'flush_inventory':
+            return _flush_inventory(monitor, deadline)
         transport = monitor._bambu or getattr(monitor, '_v2_adapter', None)
         if (transport is None or not transport._connected or getattr(monitor, '_transport_offline', False)
                 or getattr(monitor, '_connection_retired', False)):
@@ -164,7 +246,7 @@ def execute(monitors, message):
         # QoS 0: local transport acceptance only, never device execution proof.
         return 'accepted' if result.rc == 0 else 'unknown'
     except Exception:
-        return 'unknown'
+        return 'unavailable' if action == 'flush_inventory' else 'unknown'
     finally:
         monitor._lock.release()
 

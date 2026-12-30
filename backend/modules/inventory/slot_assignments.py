@@ -1,7 +1,7 @@
 """Transactional spool moves shared by API writers (caller owns commit)."""
 from fastapi import HTTPException
 from sqlalchemy import text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import InvalidRequestError, OperationalError
 from core.interfaces.filament_ownership import ensure_local_filament_management
 from core.rbac import check_org_write, require_org_write
 from modules.inventory.models import Spool
@@ -26,6 +26,39 @@ def _set_local_lock_timeout(connection, milliseconds):
         text("SELECT set_config('lock_timeout', :timeout, true)"),
         {'timeout': value},
     )
+
+
+def authorize_ams_spool(db, spool, current_user, involved_printers):
+    """Check a manual sync association before including its source printer in the flush."""
+    if not spool:
+        return
+    if not check_org_write(current_user, spool.org_id, operate=True):
+        raise HTTPException(status_code=409, detail="Spool association unavailable for this organization")
+    if spool.location_printer_id is not None:
+        previous = db.query(Printer).filter(Printer.id == spool.location_printer_id).first()
+        if previous is None or not check_org_write(current_user, previous.org_id, operate=True):
+            raise HTTPException(status_code=409, detail="Spool association unavailable for this organization")
+        involved_printers[previous.id] = previous.api_type
+
+
+def ams_slot_spool(db, slot, spool_id, current_user):
+    """Validate an optional spool assignment before sending the tray command."""
+    if spool_id is None:
+        return None
+    spool = db.query(Spool).filter(Spool.id == spool_id).first()
+    if not spool or not check_org_write(current_user, spool.org_id, operate=True):
+        raise HTTPException(status_code=404, detail="Spool not found")
+    if not slot:
+        raise HTTPException(status_code=404, detail="Filament slot not found")
+    return spool
+
+
+def refresh_slot_after_flush(db, slot, attributes=None):
+    """Refresh even values the operator is setting back to their original state."""
+    try:
+        db.refresh(slot, attributes)
+    except InvalidRequestError:
+        raise HTTPException(404, 'Filament slot not found') from None
 
 
 def _involved_graph(db, slot_id=None, spool_id=None, printer_id=None):

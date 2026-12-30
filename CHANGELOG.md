@@ -4,6 +4,10 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- An earlier printer report could undo your Bambu AMS spool assignment in ODIN a minute or two later. ODIN now saves that report first. If the monitor can’t save it within two seconds, your change goes ahead and the earlier report can still undo it.
+
 ## [2.14.0] - 2026-12-28
 
 

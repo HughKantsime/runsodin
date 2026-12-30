@@ -5,6 +5,7 @@ from fastapi import Response
 from modules.inventory.listing import LibraryFilters, SpoolFields, select_rows
 from modules.inventory.list_records import spool_records
 from modules.inventory.change_events import stage
+from modules.inventory.services import flush_bambu_inventory
 from modules.inventory.slot_assignments import assign_slot, lock_slot_graph, unload_spool_graph
 from core.tray_identity import bound_reading
 from core.spool_purchase_evidence import read_purchase, write_purchase, require_financial_owner
@@ -418,6 +419,7 @@ def load_spool(spool_id: int, request: SpoolLoadRequest, current_user: dict = De
     if error:
         raise HTTPException(status_code=400, detail=error)
 
+    flush_bambu_inventory({printer.id: printer.api_type}, db=db, spool=spool, current_user=current_user)
     lock_slot_graph(db)
     slot = db.query(FilamentSlot).filter(
         FilamentSlot.printer_id == request.printer_id,
@@ -452,7 +454,9 @@ def unload_spool(
     if not check_org_write(current_user, spool.org_id, operate=True):
         raise HTTPException(status_code=404, detail="Spool not found")
 
+    flush_bambu_inventory({}, db=db, spool=spool, current_user=current_user)
     unload_spool_graph(db, spool, current_user)
+    db.refresh(spool, ['storage_location'])
     spool.storage_location = storage_location
 
     db.commit()

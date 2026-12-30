@@ -17,7 +17,7 @@ Canonical Phase 2 pattern:
   - Registered in DRY_RUN_SUPPORTED_ROUTES.
 """
 
-from modules.inventory.services import assign_slot
+from modules.inventory.services import flush_bambu_inventory, assign_slot, refresh_slot_after_flush
 from datetime import datetime, timezone
 import logging
 
@@ -95,8 +95,6 @@ def assign_spool_to_slot(
             status=404,
         )
 
-    previous_spool_id = slot.assigned_spool_id
-
     if is_dry_run(request):
         return dry_run_preview(
             would_execute={
@@ -105,7 +103,7 @@ def assign_spool_to_slot(
                 "printer_name": printer.name,
                 "slot_number": slot_number,
                 "new_spool_id": body.spool_id,
-                "previous_spool_id": previous_spool_id,
+                "previous_spool_id": slot.assigned_spool_id,
                 "spool_filament_type": (
                     spool.filament.filament_type.value
                     if getattr(spool, "filament", None)
@@ -128,6 +126,9 @@ def assign_spool_to_slot(
             notes="Would move the spool to this slot and synchronize its location.",
         )
 
+    flush_bambu_inventory({printer.id: printer.api_type}, db=db, spool=spool, current_user=current_user)
+    refresh_slot_after_flush(db, slot, ['assigned_spool_id'])
+    previous_spool_id = slot.assigned_spool_id
     assign_slot(db, slot, body.spool_id, current_user)
     slot.spool_confirmed = True
     slot.loaded_at = datetime.now(timezone.utc)

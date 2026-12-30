@@ -4,10 +4,7 @@ Local peers simulate printer firmware. No hardware or deployed API is used.
 """
 import json
 import secrets
-import shutil
-import socket
 import ssl
-import subprocess
 import threading
 import time
 
@@ -25,64 +22,10 @@ def _loopback_device_peers(monkeypatch):
 from cryptography.fernet import Fernet
 from sqlalchemy import text
 
+from tests.support.tls_mqtt import SYNTHETIC_ACCESS_CODE, tls_mqtt  # noqa: F401
 from tests.test_contracts.test_bambu_ftps_transfer import ProtectedFTPServer, server_context, resumption_context
 from tests.test_contracts.test_education_review_workflow import review_db
 from tests.test_contracts.test_education_upload_scheduler_integration import _upload_and_approve, _schedule
-
-
-SYNTHETIC_ACCESS_CODE = secrets.token_urlsafe(24)
-
-
-@pytest.fixture
-def tls_mqtt(tmp_path):
-    binary = shutil.which("mosquitto")
-    assert binary, "Connected TLS MQTT checks require the existing mosquitto runtime"
-    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-                    "-keyout", str(tmp_path / "key.pem"), "-out", str(tmp_path / "cert.pem"),
-                    "-days", "1", "-subj", "/CN=localhost"], check=True,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    with socket.socket() as reserved:
-        reserved.bind(("127.0.0.1", 0))
-        port = reserved.getsockname()[1]
-    password_binary = shutil.which("mosquitto_passwd")
-    assert password_binary, "Existing mosquitto authentication utility is required"
-    subprocess.run([password_binary, "-b", "-c", str(tmp_path / "passwords"), "bblp", SYNTHETIC_ACCESS_CODE], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    config = tmp_path / "mosquitto.conf"
-    config.write_text(f"listener {port} 127.0.0.1\nallow_anonymous false\n"
-                      f"password_file {tmp_path / 'passwords'}\ncertfile {tmp_path / 'cert.pem'}\nkeyfile {tmp_path / 'key.pem'}\n")
-    ready = threading.Event()
-    commands = []
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
-    client.username_pw_set("bblp", SYNTHETIC_ACCESS_CODE)
-    client.tls_set(cert_reqs=ssl.CERT_NONE)
-    client.tls_insecure_set(True)
-    client.on_connect = lambda c, *args: c.subscribe("device/synthetic-printer/request")
-    client.on_subscribe = lambda *args: ready.set()
-    client.on_message = lambda c, u, m: commands.append(json.loads(m.payload))
-    with (tmp_path / "broker.log").open("w") as log:
-        process = subprocess.Popen([binary, "-c", str(config)], stdout=log, stderr=log)
-        try:
-            deadline = time.monotonic() + 5
-            while True:
-                assert process.poll() is None, "Local TLS MQTT broker failed to start"
-                try:
-                    client.connect("127.0.0.1", port, keepalive=5)
-                    break
-                except OSError:
-                    assert time.monotonic() < deadline
-                    time.sleep(0.05)
-            client.loop_start()
-            assert ready.wait(3), "Synthetic printer subscription not ready"
-            yield port, commands
-        finally:
-            client.disconnect()
-            client.loop_stop()
-            process.terminate()
-            try:
-                process.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=3)
 
 
 def setup_workflow(db, tmp_path, monkeypatch, path, mqtt_port):
