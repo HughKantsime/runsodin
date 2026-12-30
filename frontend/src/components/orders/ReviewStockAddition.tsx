@@ -42,7 +42,7 @@ export default function ReviewStockAddition({id, outputs, close, saved}: Props) 
   useEffect(() => {
     let active = true
     square.status().then(value => { if (active) setStatus(value) })
-      .catch(e => { if (active) setError(e.message) })
+      .catch(e => { if (active) setError(e instanceof Error && e.message ? e.message : t('request.failed')) })
     return () => { active = false }
   }, [])
 

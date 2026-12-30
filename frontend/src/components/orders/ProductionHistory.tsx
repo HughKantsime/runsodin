@@ -22,6 +22,9 @@ export default function ProductionHistory({operator,admin=false,products=[],refr
   const canSettle=admin && (canDo('products.square_settle') || (user?.role==='admin' && user.group_id===null))
   const canReview=admin && (canDo('products.square_manage') || (user?.role==='admin' && user.group_id===null))
   const [reviewing,setReviewing]=useState<{id:string;outputs:Inspection['outputs']}|null>(null)
+  const [focusId,setFocusId]=useState<string|null>(null)
+  const reviewResult=useRef<HTMLParagraphElement>(null)
+  const reload=useRef<HTMLButtonElement>(null)
   const [editing,setEditing]=useState<string|null>(null)
   const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('')
   const [query,setQuery]=useState(''),[filter,setFilter]=useState(''),[applied,setApplied]=useState({query:'',state:''})
@@ -30,6 +33,13 @@ export default function ProductionHistory({operator,admin=false,products=[],refr
   const [confirm,setConfirm]=useState<{id:string;check:RecoveryCheck}|null>(null)
   const button='rounded-md border border-[var(--brand-card-border)] px-3 py-2 text-sm disabled:opacity-50'
   const input='min-w-0 w-full rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-content-bg)] px-3 py-2'
+  useEffect(()=>{
+    if(!focusId || busy) return
+    // A withdrawal can remove the row from the current search.
+    const target=reviewResult.current ?? reload.current
+    target?.focus()
+    setFocusId(null)
+  },[focusId,busy])
   const run=async(fn:()=>Promise<unknown>)=>{setBusy(true);setError('');try{await fn()}catch(e){setError(e instanceof Error?e.message:t('addition.could_not_load_inspection_history'))}finally{setBusy(false)}}
   const load=async(q:string,state:string)=>{const next=await productionHistory.read(0,q,state);setHistory(next);setApplied({query:q,state});setChecks({});setNotice(null);return next}
   const clearReview=(id:string)=>setChecks(old=>old[id]?.readiness==='manual_review'
@@ -58,7 +68,7 @@ export default function ProductionHistory({operator,admin=false,products=[],refr
       <form className="grid gap-3 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();void run(()=>load(query,filter))}}>
         <label className="text-sm">{t('addition.search_inspections')}<input aria-label={t('addition.search_inspections')} className={input} maxLength={100} value={query} disabled={busy} placeholder={t('addition.product_recipe_job_counter_or')} onChange={e=>setQuery(e.target.value)}/></label>
         <label className="text-sm">{t('addition.square_addition_status')}<select aria-label={t('addition.square_addition_status')} className={input} value={filter} disabled={busy} onChange={e=>setFilter(e.target.value)}><option value="">{t('addition.all_inspections')}</option><option value="prepared">{t('addition.prepared')}</option><option value="unknown">{t('addition.unknown_outcome')}</option><option value="confirmed">{t('addition.confirmed')}</option><option value="settled">{t('addition.settled')}</option><option value="in_baseline">{t('missed.counted_in_baseline')}</option><option value="withdrawn_baseline">{t('addition.withdrawn_into_baseline')}</option></select></label>
-        <button className={button} disabled={busy} type="submit">{t('addition.search_or_reload_history')}</button>
+        <button ref={reload} className={button} disabled={busy} type="submit">{t('addition.search_or_reload_history')}</button>
       </form>
       {history?.receipts.length===0&&<p>{t('addition.no_inspections_match_this_search')}</p>}
       {history?.receipts.map(r=>{
@@ -77,9 +87,9 @@ export default function ProductionHistory({operator,admin=false,products=[],refr
               <button className={button} type="button" onClick={()=>setEditing(r.id)}>{t('missed.add_pieces_missed_at_inspection')}</button>)}
           {'unit_description' in r ? <p>{t('addition.component_inspection_accepted_rejected', { unit_description: r.unit_description, accepted: r.accepted, rejected: r.rejected })}</p>
             : !addition || !status ? <p>{r.stock_status==='in_baseline'?t('addition.counted_in_baseline_no_square'):r.stock_status==='no_sellable_output'?t('addition.no_sellable_output_no_square'):t('addition.no_linked_addition_found_retain')}</p> : <>
-            <p>Square: {additionLabels[status]}{actor&&date&&t('addition.actor',{actor,date:new Date(date).toLocaleString()})} {t('addition.attempts', { value: check?.attempts??addition.attempts })}</p>
+            <p ref={focusId===addition.id && status==='withdrawn_baseline'?reviewResult:null} tabIndex={-1}>Square: {additionLabels[status]}{actor&&date&&t('addition.actor',{actor,date:new Date(date).toLocaleString()})} {t('addition.attempts', { value: check?.attempts??addition.attempts })}</p>
             {status==='unknown'&&<p>{t('addition.do_not_recreate_or_resend')}</p>}
-            {!check&&notice?.id===addition.id&&notice.readiness==='reviewed'&&<p role="status">{t('addition.review_recorded')}</p>}
+            {!check&&notice?.id===addition.id&&notice.readiness==='reviewed'&&<p ref={focusId===addition.id?reviewResult:null} tabIndex={-1} role="status">{t('addition.review_recorded')}</p>}
             {check?.readiness==='blocked'&&check.message==='baseline_review' ? <>
               <p role="status">{t('addition.waiting_for_review')}</p>
               {canReview ? <button className={button} disabled={busy} type="button" onClick={()=>setReviewing({id:addition.id,outputs:r.outputs})}>{t('addition.review')}</button>
@@ -98,6 +108,7 @@ export default function ProductionHistory({operator,admin=false,products=[],refr
       })}
       {reviewing&&<ReviewStockAddition {...reviewing} close={()=>setReviewing(null)} saved={result=>{
         setReviewing(null)
+        setFocusId(result.id)
         if(result.state==='withdrawn_baseline'){
           setChecks(old=>({...old,[result.id]:{...result,message:''}}))
           void run(()=>load(applied.query,applied.state))
