@@ -12,6 +12,7 @@ from tests.test_contracts.test_cert_D_jobsB_scheduler import (
 )
 from tests.test_contracts.test_education_review_workflow import review_db
 from tests.test_contracts.test_scheduler_auto_plan import client
+from tests.test_contracts.test_scheduler_job_order import native_engine, pg_engine, review_db as plug_db
 from tests.test_contracts.test_scheduler_material_routing import load, need
 
 KEY = "scheduler_skip_offline_hours"
@@ -38,10 +39,59 @@ def heartbeat(db, printer, age, state="OFFLINE"):
 def assert_offline(db, result, job):
     assert result.waiting_reasons[job] == MESSAGE
     assert "No active printers found" not in result.errors
-    meta, message = db.execute(text("SELECT metadata_json,message FROM alerts "
+    meta, message = db.execute(text("SELECT CAST(metadata_json AS TEXT),message FROM alerts "
                                     "WHERE job_id=:id AND alert_type='queue_skipped'"), {"id": job}).one()
     assert json.loads(meta) == {"reason": "printer_offline_long", "hours": 72}
     assert message == MESSAGE
+
+
+def set_plug(db, printer, kind, auto_on):
+    db.execute(text("UPDATE printers SET plug_type=:kind, plug_auto_on=:enabled WHERE id=:id"),
+               {"kind": kind, "enabled": auto_on, "id": printer})
+    db.commit()
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
+class TestOfflineSmartPlug:
+    @pytest.fixture(autouse=True)
+    def quiet_printers(self, plug_db, monkeypatch):
+        monkeypatch.setattr("modules.jobs.scheduler.datetime", FixedClock)
+        save(plug_db, 72)
+        for printer in (9, 10):
+            heartbeat(plug_db, printer, 100)
+
+    @pytest.mark.parametrize("kind,auto_on", [("tasmota", False), ("tasmota", None), (None, True), ("", True)])
+    def test_slot_requires_both_plug_and_auto_on(self, plug_db, kind, auto_on):
+        set_plug(plug_db, 9, kind, auto_on)
+        add_job(plug_db, 901, target_filter="9")
+        result = run(plug_db)
+        assert not result.assignments
+        assert_offline(plug_db, result, 901)
+
+        set_plug(plug_db, 9, "tasmota", True)
+        assert [a.printer_id for a in run(plug_db).assignments] == [9]
+
+    @pytest.mark.parametrize("kind", ["tasmota", "homeassistant", "mqtt"])
+    def test_auto_on_printer_gets_open_job_but_respects_other_printer_pin(self, plug_db, kind):
+        set_plug(plug_db, 10, kind, True)
+        add_job(plug_db, 901)
+        add_job(plug_db, 902, target_filter="9")
+        result = run(plug_db)
+        assert [(a.job_id, a.printer_id) for a in result.assignments] == [(901, 10)]
+        assert rows(plug_db, [902])[902][:2] == ("pending", None)
+        assert_offline(plug_db, result, 902)
+
+    def test_replacement_requires_auto_on_and_preserves_booking(self, plug_db):
+        add_job(plug_db, 901, printer=9, status="scheduled", start=START)
+        before = rows(plug_db, [901])
+        planner = Scheduler(SchedulerConfig.from_saved_settings(plug_db))
+        now = START.replace(tzinfo=None)
+        set_plug(plug_db, 9, "tasmota", False)
+        assert planner.find_replacement_slot(plug_db, plug_db.get(Job, 901), now) is None
+        set_plug(plug_db, 9, "tasmota", True)
+        fit = planner.find_replacement_slot(plug_db, plug_db.get(Job, 901), now)
+        assert fit is not None and fit["printer_id"] == 9
+        assert rows(plug_db, [901]) == before
 
 
 def test_config_is_strict_and_only_farm_admin_can_change_it(review_db):

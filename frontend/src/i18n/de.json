@@ -5011,7 +5011,7 @@
   "general.upgrade_real_times": "{link}, um mit tatsächlichen Druckzeiten zu planen.",
   "general.odin_is_using_the_original_estimates": " ODIN verwendet die ursprünglichen Schätzungen.",
   "general.skip_offline": "Drucker überspringen, die schon lange offline sind",
-  "general.skip_offline_help": "Wenn diese Option aktiviert ist, vergibt die Planung keine neuen Zeitfenster an Drucker, die sich länger als hier angegeben nicht bei ODIN gemeldet haben. Drucker, die noch nie verbunden waren, und bereits geplante Zeitfenster bleiben davon unberührt.",
+  "general.skip_offline_help": "Wenn diese Option aktiviert ist, vergibt die Planung keine neuen Zeitfenster an Drucker, die sich länger als hier angegeben nicht bei ODIN gemeldet haben. Das gilt weder für Drucker, die noch nie verbunden waren, noch für Drucker mit einer Schaltsteckdose, bei der „Vor dem Druck einschalten“ aktiviert ist. Bereits geplante Zeitfenster bleiben erhalten. Wählen Sie einen Zeitraum, der länger ist als Ihre längste geplante Abschaltung.",
   "general.hours_offline": "Stunden offline",
   "general.offline_hours_range": "Geben Sie eine ganze Zahl von 1 bis 720 ein.",
   "general.plan_new_jobs_automatically": "Neue Jobs automatisch planen",

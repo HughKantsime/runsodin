@@ -54,6 +54,8 @@ def nozzle_wait(required, checks, *, loaded_only=False):
 def _long_offline(printer, now, hours):
     if not hours or printer.last_seen is None:
         return False
+    if printer.plug_type and printer.plug_auto_on is True:
+        return False
     seen = heartbeat_time(printer.last_seen)
     return seen is not None and heartbeat_time(now) - seen > timedelta(hours=hours)
 
