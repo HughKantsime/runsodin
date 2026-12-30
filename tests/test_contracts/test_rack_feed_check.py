@@ -364,6 +364,7 @@ def test_observe_never_raises_and_does_no_database_work_itself(monkeypatch, capl
     feed.observe(monitor, {'mc_percent': 5})
     assert drains == [] and len(queue) == 0
     # A failing check is logged and its input stays first; nothing behind it is judged.
+    feed.observe(monitor, {'gcode_state': 'RUNNING', 'layer_num': 0})
     feed.observe(monitor, {'gcode_state': 'RUNNING', 'layer_num': 1})
     feed.observe(monitor, source)
     waiting = list(queue)
@@ -463,6 +464,101 @@ def test_real_reports_carry_the_layer_and_the_source_together():
                                        ({'3D': {'layer_num': 3}}, False), (None, False)])
 def test_printing_has_begun_only_on_a_reported_layer(raw, begun):
     assert feed.printing_layer(raw) is begun
+
+
+POSITION_9, POSITION_4 = (32 << 8) | 8, (32 << 8) | 3
+
+
+@both_databases
+@pytest.mark.parametrize('previous,change_tool', [(65, True), (65, False), (0, False), (1, False)])
+def test_carried_layer_at_start(rack, previous, change_tool):
+    monitor = rack.monitor()
+    see(monitor, report(POSITION_9, state='FINISH', subtask='earlier', layer=previous))
+    feed.record_send(9, 81, REMOTE, [-1, -1, -1, 3])
+    see(monitor, report(POSITION_9, state='PREPARE'))
+    if previous:
+        see(monitor, report(POSITION_9, layer=previous))
+        assert rack.alerts == [] and 'begun' not in rack.record()
+    if previous == 65:
+        see(monitor, {'layer_num': 0})
+        assert rack.alerts == []
+    if change_tool:
+        see(monitor, report(POSITION_4))
+        assert rack.record()['changed'] == ['0']
+    see(monitor, {'gcode_state': 'RUNNING', 'layer_num': 2 if previous == 1 else 1})
+    assert rack.record()['begun'] is True
+    assert [alert['metadata']['reported_source'] for alert in rack.alerts] == ([] if change_tool else [POSITION_9])
+
+
+@both_databases
+def test_new_active_name_needs_a_live_layer_change(rack):
+    monitor = rack.monitor()
+    see(monitor, report(POSITION_9, subtask='earlier', layer=1))
+    feed.record_send(9, 81, REMOTE, [3])
+    see(monitor, report(POSITION_9, state='PAUSE'))
+    see(monitor, {'layer_num': 0}, retained=True)
+    see(monitor, {'layer_num': False})
+    see(monitor, report(POSITION_9, layer=1))
+    assert rack.alerts == []
+    see(monitor, {'gcode_state': 'PAUSE', 'layer_num': 0})
+    see(monitor, {'gcode_state': 'RUNNING', 'layer_num': 1})
+    assert len(rack.alerts) == 1
+
+
+@both_databases
+@pytest.mark.parametrize('previous', [None, 65])
+def test_feed_warning_identifies_the_staged_mismatch_once(rack, caplog, previous, monkeypatch):
+    monitor = rack.monitor()
+    see(monitor, report(POSITION_9, state='FINISH', subtask='earlier', layer=previous))
+    feed.record_send(9, 81, REMOTE, [3])
+    # The worker can be behind the monitor. Log the layer at the start of this print.
+    monkeypatch.setattr(feed, '_submit', lambda *args: None)
+    see(monitor, report(POSITION_9, layer=1))
+    see(monitor, report(POSITION_9, layer=2))
+    see(monitor, report(POSITION_4, subtask='later', state='PREPARE'))
+    feed._drain(monitor)
+    alert, = rack.alerts
+    assert alert['metadata'] == {'kind': 'rack_feed_mismatch', 'reported_source': POSITION_9,
+                                 'expected_sources': [POSITION_4]}
+    warning, = [r.getMessage() for r in caplog.records if r.name == 'printer_events' and r.levelname == 'WARNING']
+    assert SUBTASK not in warning
+    assert warning == ("Rack feed mismatch printer=9 job=81 reported=8200 expected=[8195] "
+                       f"baseline={{'0': 8200}} changed=[] begun=True carried_layer={previous}")
+
+
+@both_databases
+@pytest.mark.parametrize('delivery', ['closed', 'ended'])
+def test_late_delivery_logs_the_layer_carried_into_this_print(rack, caplog, delivery):
+    monitor = rack.monitor()
+    see(monitor, report(POSITION_9, state='FINISH', subtask='earlier', layer=65))
+    feed.record_send(9, 81, REMOTE, [3])
+    see(monitor, report(POSITION_9, state='PREPARE', layer=0))
+    rack.failures.append(RuntimeError('delivery unavailable'))
+    see(monitor, report(POSITION_9, layer=1))
+    assert rack.alerts == [] and rack.record()['reported'] == POSITION_9
+    if delivery == 'closed':
+        feed.close(9, 81)
+    else:
+        see(monitor, report(POSITION_9, state='FINISH'))
+    assert len(rack.alerts) == 1
+    warning, = [r.getMessage() for r in caplog.records if r.getMessage().startswith('Rack feed mismatch')]
+    assert warning.endswith('carried_layer=65')
+
+
+@both_databases
+def test_reprint_under_the_same_name_ignores_the_last_layer_of_the_first(rack):
+    monitor = rack.monitor()
+    feed.record_send(9, 80, REMOTE, [8])
+    see(monitor, report(POSITION_9, state='PREPARE', layer=0))
+    see(monitor, report(POSITION_9, layer=65))
+    see(monitor, report(POSITION_9, state='FINISH'))
+    assert rack.alerts == []
+    feed.record_send(9, 81, REMOTE, [3])
+    see(monitor, report(POSITION_9, layer=65))
+    assert rack.alerts == [] and 'begun' not in rack.record()
+    see(monitor, report(POSITION_4, layer=0))
+    see(monitor, {'gcode_state': 'RUNNING', 'layer_num': 1})
+    assert rack.alerts == [] and rack.record()['begun'] is True
 
 
 @both_databases
@@ -641,6 +737,7 @@ def test_failed_delivery_then_a_report_without_a_source_and_then_a_new_job(rack)
     see(monitor, {'gcode_state': 'PREPARE', 'subtask_name': 'second.gcode'})
     see(monitor, SOURCE_ONLY)
     assert rack.record()['baseline'] == {'0': OLD_TOOL} and len(rack.alerts) == 1
+    see(monitor, {'gcode_state': 'RUNNING', 'layer_num': 0})
     see(monitor, {'gcode_state': 'RUNNING', 'layer_num': 1})
     assert [alert['job'] for alert in rack.alerts] == [81, 82]
 

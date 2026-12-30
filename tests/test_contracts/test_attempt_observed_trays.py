@@ -705,6 +705,31 @@ def test_rack_position_and_reported_source_round_trip():
         assert ams_slot_number(unit, tray, h3c=True) is None
 
 
+@pytest.mark.parametrize('previous,change_tool', [(65, True), (65, False), (0, False), (1, False)])
+def test_carried_layer_at_start_records_only_the_printing_tray(inventory, monkeypatch, previous, change_tool):
+    from tests.test_contracts.test_rack_feed_check import POSITION_9, POSITION_4
+    send = rack_telemetry(inventory, monkeypatch, {4: 38, 9: 56})
+    send.monitor._current_job_id = None
+    send(state='FINISH', subtask_name='earlier', layer_num=previous, device=snow(POSITION_9))
+    send(state='PREPARE', subtask_name='next', device=snow(POSITION_9))
+
+    def during():
+        send.monitor._current_job_id = 129
+        if previous:
+            send(layer_num=previous, device=snow(POSITION_9))
+            assert stored_trays(inventory) == []
+        if previous == 65:
+            send(layer_num=0)
+            assert stored_trays(inventory) == []
+        if change_tool:
+            send(device=snow(POSITION_4))
+            assert stored_trays(inventory) == [[3]]
+        send(layer_num=2 if previous == 1 else 1, device=snow(POSITION_4 if change_tool else POSITION_9))
+        assert stored_trays(inventory) == ([[3]] if change_tool else [[8]])
+    assert print_case(inventory, target=None, after_capture=during)[:2] == ('accounted', None)
+    assert rows(inventory, 'SELECT spool_id FROM spool_usage') == [(38 if change_tool else 56,)]
+
+
 def test_rack_print_fed_from_the_tool_already_mounted_is_charged_at_layer_one(inventory, monkeypatch):
     send = rack_telemetry(inventory, monkeypatch, {1: 38, 3: 56})
 

@@ -35,6 +35,7 @@ All notable changes to O.D.I.N. are documented here.
 - Timelapses: deleting a recording is much faster, and the time no longer grows with the square of its length. A long recording can still need more than one try; each try continues where the last one stopped.
 - Timelapses: a farm with many recorded frames (more than about 16,000 in all) can delete recordings again, and recordings longer than about 2,300 frames can be deleted.
 - When a long recording needs more than one step to delete, the Timelapses page now says so and that Retry continues where it stopped. Other delete problems no longer show only an internal code. Deleting a recording while another was being saved could cause an internal error, so ODIN now waits briefly.
+- Bambu Lab H3C: fixed a false 'feeding from the wrong position' alert at the start of a job sent from O.D.I.N. The printer's first report could still carry the last layer number of the print before, and O.D.I.N. took that as proof that the new print had begun.
 
 ## [2.14.0] - 2026-12-28
 

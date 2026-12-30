@@ -8,11 +8,17 @@ The first reported source outside the mapped set raises one critical alert for t
 job. This check never stops a print.
 
 The tool mounted before the start is not this job's feed: it is ignored until the
-printer first changes it, or until printing has begun (a report of this job with
-gcode_state RUNNING and print.layer_num >= 1). From then on every reported source
-counts, the unchanged one included, provided the printer reported it during this print:
-a source seen only before the send gives no verdict. Reports are partial: the layer and the source can
-arrive in different reports, so both are kept in the record and judged together.
+printer first changes it (including unloading), or until printing has begun.
+A RUNNING report must carry print.layer_num >= 1. The printer can repeat the last
+layer seen before this name became active (PREPARE, RUNNING or PAUSE), so a different
+layer, even zero, must have been reported since activation, possibly in this report.
+If both prints report layer 1 without a reset, the verdict waits until layer 2.
+With no earlier layer, as after a monitor restart, the first positive RUNNING layer
+counts immediately, even if the printer is still reporting the previous print's layer.
+
+Only sources reported during this print count. A source seen only before the send
+gives no verdict. The layer and source can arrive in separate reports, so both are
+kept in the record and judged together.
 
 The record belongs to one print. It is removed when that print ends (the first report of
 FINISH, FAILED or IDLE for its name after it was active, or the monitor recording the
@@ -26,8 +32,8 @@ import json
 import logging
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from functools import partial
-from typing import NamedTuple
 
 from sqlalchemy import JSON, bindparam, text
 
@@ -113,19 +119,40 @@ def printing_layer(raw):
     return type(layer) is int and layer >= 1
 
 
+def _track_layer(monitor, raw, active_name):
+    """Remember the layer before activation, even when PREPARE precedes the attempt."""
+    if active_name != getattr(monitor, '_rack_feed_active', None):
+        monitor._rack_feed_active = active_name
+        if active_name is not None:   # the end of a print keeps its values: a late finding still logs them
+            monitor._rack_feed_carried = getattr(monitor, '_rack_feed_last_layer', None)
+            monitor._rack_feed_layer_changed = False
+    layer = raw.get('layer_num')
+    if type(layer) is int and layer >= 0:
+        monitor._rack_feed_last_layer = layer
+        if active_name is not None and layer != monitor._rack_feed_carried:
+            monitor._rack_feed_layer_changed = True
+
+
+def _printing_now(monitor, raw):
+    state = getattr(monitor, '_state', None) or {}
+    return ((raw.get('gcode_state') or state.get('gcode_state')) == 'RUNNING'
+            and printing_layer(raw)
+            and (getattr(monitor, '_rack_feed_carried', None) is None or monitor._rack_feed_layer_changed))
+
+
 def attempt_trays(monitor, attempt, known, raw):
     """The rack trays (position - 1) this report shows the attempt feeding from. Called under the monitor's lock.
 
     The rule of ``_judge``, kept on the monitor for one attempt: the source an extruder had
     before the attempt (``known``, else the first one reported in it) is not this print's feed
-    until the printer changes it or a RUNNING report itself carries a layer. From then on every
+    until the printer changes it or a RUNNING report confirms a layer of this print. From then on every
     source reported during the attempt counts. An external source, no source and an unknown
     unit name no AMS tray; an external source still counts as the change."""
     seen = getattr(monitor, '_attempt_feed', None)
     if seen is None or seen['attempt'] != attempt:
         seen = monitor._attempt_feed = dict(attempt=attempt, baseline={}, changed=set(), last={}, begun=False)
-    state = getattr(monitor, '_state', None) or {}
-    if (raw.get('gcode_state') or state.get('gcode_state')) == 'RUNNING' and printing_layer(raw):
+    # observe() has already tracked this report, including any layer reset before the attempt.
+    if _printing_now(monitor, raw):
         seen['begun'] = True
     for extruder, value in feed_sources(raw).items():
         if value != seen['baseline'].setdefault(extruder, known.get(extruder, value)):
@@ -136,13 +163,16 @@ def attempt_trays(monitor, attempt, known, raw):
     return {position - 1 for position in positions if position is not None}
 
 
-class Input(NamedTuple):
+@dataclass(frozen=True)
+class Input:
     """One report, as the worker judges it. Never changed after it is queued."""
     previous: dict   # each extruder's source just before this report
     values: dict     # the sources this report carried
     subtask: str
     phase: str       # 'active' or 'ended'
     begun: bool      # this report shows the print on a layer
+    # Diagnostic context only. Capture it before the monitor moves on to another print.
+    carried_layer: int | None = field(default=None, compare=False)
 
 
 def observe(monitor, raw, status=None):
@@ -151,12 +181,13 @@ def observe(monitor, raw, status=None):
     The monitor remembers the last known source of each extruder (``_rack_feed_known``,
     updated by every report), the inputs not yet judged, in order (``_rack_feed_queue``),
     and what the last queued input covered (``_rack_feed_queued``), so that a report is
-    compared with what was queued, never with what the worker has reached. A send's
-    progress lives in its stored record alone.
+    compared with what was queued, never with what the worker has reached. The last
+    layer and the comparison at activation live only on the monitor.
 
     After a monitor restart the source mounted before the start is unknown: the first
     source reported is taken as the one to ignore, so a wrong tool the printer itself
-    replaces before layer 1 is then not reported. From layer 1 every reported source is judged."""
+    replaces before layer 1 is then not reported. Without a known prior layer the first
+    RUNNING report with a positive layer counts immediately."""
     try:
         if not getattr(monitor, '_identified_h3c', False) or getattr(status, 'mqtt_retained', None) is True:
             return   # a replayed report is not what the printer feeds from now
@@ -165,8 +196,8 @@ def observe(monitor, raw, status=None):
         subtask = raw.get('subtask_name') or state.get('subtask_name')
         gcode_state = raw.get('gcode_state') or state.get('gcode_state')
         phase = 'active' if gcode_state in ACTIVE_STATES else 'ended' if gcode_state in ENDED_STATES else None
-        # Only a layer this report itself carries: a remembered one can belong to the print before.
-        begun = gcode_state == 'RUNNING' and printing_layer(raw)
+        _track_layer(monitor, raw, (subtask or '') if phase == 'active' else None)
+        begun = _printing_now(monitor, raw)
         previous = getattr(monitor, '_rack_feed_known', None) or {}
         monitor._rack_feed_known = {**previous, **values}
         queue = getattr(monitor, '_rack_feed_queue', None)
@@ -183,7 +214,8 @@ def observe(monitor, raw, status=None):
             if not (phase and isinstance(subtask, str) and subtask):
                 monitor._rack_feed_queued = covers   # no print to judge: nothing to queue
             elif len(queue) < QUEUE_LIMIT:
-                queue.append(Input(previous, values, subtask, phase, begun))
+                queue.append(Input(previous, values, subtask, phase, begun,
+                                   getattr(monitor, '_rack_feed_carried', None)))
                 monitor._rack_feed_queued = covers
                 monitor._rack_feed_full = False
             else:
@@ -229,7 +261,7 @@ def _drain(monitor):
         while queue:
             item = queue[0]
             check(monitor.printer_id, item.previous, item.values, item.subtask,
-                  begun=item.begun, ended=item.phase == 'ended')
+                  begun=item.begun, ended=item.phase == 'ended', carried_layer=item.carried_layer)
             queue.popleft()
     except Exception:
         log.warning('Feed check failed for printer %s; the next report retries',
@@ -272,7 +304,7 @@ def _same(record, job, subtask):
     return record is not None and record.get('job') == job and record.get('subtask') == subtask
 
 
-def check(printer_id, previous, values, subtask, *, begun=False, ended=False):
+def check(printer_id, previous, values, subtask, *, begun=False, ended=False, carried_layer=None):
     """Judge one report of the print named ``subtask``. ``previous`` holds each extruder's
     source before this report; ``begun`` says this report shows the job printing a layer;
     ``ended`` says it shows the print over, which closes the record."""
@@ -285,6 +317,8 @@ def check(printer_id, previous, values, subtask, *, begun=False, ended=False):
             return False   # the end of the print before this send
         if not ended and not record.get('alerted') and 'reported' not in record:
             if _judge(record, previous, values, begun):
+                if 'reported' in record:
+                    record['carried_layer'] = carried_layer   # a retried delivery logs the same facts
                 _save(conn, printer_id, record)
         if 'reported' not in record or record.get('alerted'):
             if ended:
@@ -316,7 +350,11 @@ def _alert(engine, printer_id, found, *, remove=False):
     job, subtask = found.get('job'), found['subtask']
     metadata = {'kind': 'rack_feed_mismatch', 'reported_source': found['reported'],
                 'expected_sources': [entry['source'] for entry in found['expected']]}
-    dispatch_mismatch(engine, printer_id, subtask, metadata, job)
+    if dispatch_mismatch(engine, printer_id, subtask, metadata, job):
+        log.warning('Rack feed mismatch printer=%s job=%s reported=%s expected=%s '
+                    'baseline=%s changed=%s begun=%s carried_layer=%s',
+                    printer_id, job, found['reported'], metadata['expected_sources'], found['baseline'],
+                    found['changed'], found.get('begun', False), found.get('carried_layer'))
     with engine.begin() as conn:
         record = _locked(conn, printer_id)
         if not _same(record, job, subtask):
