@@ -133,6 +133,15 @@ def assert_end(case, expected):
 
 
 @both
+@pytest.mark.parametrize('result', ['completed', 'failed', 'cancelled'])
+def test_ordinary_end_is_archived_in_the_monitor(case, result):
+    # No API archive subscriber here: the released code left this to the next restart.
+    finish(case, result)
+    assert_end(case, result)
+    assert archive.recover_missing_archives()['attempted'] == 0
+
+
+@both
 @pytest.mark.parametrize('state,error,expected', OUTCOMES)
 @pytest.mark.parametrize('path', ['shared', 'bambu'])
 def test_end_survives_lock(case, state, error, expected, path, caplog):

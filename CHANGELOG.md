@@ -52,6 +52,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- PrusaLink, OctoPrint, Elegoo, Anycubic LAN, Ultimaker and Raise3D printers: a print now gets its archive, and the filament booked with it, as soon as it finishes, fails or is cancelled. Before, both waited until O.D.I.N. was next restarted.
 - A print that finishes, fails or is cancelled while the database cannot be written, for example on a stalled disk, is now recorded as soon as it can be, with its real end time. Before, ODIN could leave that print shown as printing, without its alert, history or filament use.
 - PostgreSQL installs: a print that starts while another request is writing to the same tables is now recorded on Klipper, PrusaLink, Elegoo, Anycubic LAN, OctoPrint, Ultimaker and Raise3D printers. O.D.I.N. tries for a few seconds. Before, it tried once and the print could be missing from Jobs.
 - PostgreSQL: sending a job or switching a smart plug no longer fails just because another request was using the same table at that moment. O.D.I.N. now waits up to half a second; if the database stays busy, the message says so instead of reporting an unresolved dispatch, and an automatic start is tried again.
