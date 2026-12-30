@@ -142,10 +142,10 @@ def process_due_reports(session):
     session.commit()
     now = datetime.now(timezone.utc)
     rows = session.execute(text("""
-        SELECT id, name, report_type, frequency, recipients, filters
+        SELECT id, name, report_type, frequency, recipients, filters, next_run_at
         FROM report_schedules
         WHERE is_active IS TRUE AND next_run_at <= :now
-    """), {"now": now.isoformat()}).fetchall()
+    """), {"now": now.isoformat()}).mappings().all()
 
     if not rows:
         return
@@ -159,47 +159,17 @@ def process_due_reports(session):
         return
 
     for row in rows:
-        sched_id = row[0]
-        name = row[1]
-        report_type = row[2]
-        frequency = row[3]
-        try:
-            recipients = json.loads(row[4]) if row[4] else []
-        except (json.JSONDecodeError, TypeError):
-            recipients = []
-        try:
-            filters = json.loads(row[5]) if row[5] else {}
-        except (json.JSONDecodeError, TypeError):
-            filters = {}
+        sched_id = row["id"]
+        name = row["name"]
+        report_type = row["report_type"]
+        frequency = row["frequency"]
 
         generator = GENERATORS.get(report_type)
         if not generator:
             log.warning(f"Unknown report type '{report_type}' for schedule {sched_id}")
             continue
 
-        if not report_type_is_licensed(report_type):
-            # Not sent, but rescheduled below so the skip is logged once per period.
-            log.warning("Report '%s' (schedule %s, type=%s) skipped: report type entitlement is unavailable",
-                        name, sched_id, report_type)
-        else:
-            try:
-                if report_type == 'program_report':
-                    from modules.organizations.services import validate_program_recipients
-                    validate_program_recipients(session, filters, recipients)
-                html = generator(session, filters)
-                from core.branding_name import email_brand_name
-                subject = f"{email_brand_name(session)} Report: {name}"
-                sent = 0
-                for recip in recipients:
-                    if report_type == 'program_report':
-                        validate_program_recipients(session, filters, [recip])
-                    if send_report_email(smtp_config, recip.strip(), subject, html):
-                        sent += 1
-                log.info(f"Report '{name}' (type={report_type}) sent to {sent}/{len(recipients)} recipients")
-            except Exception as e:
-                log.error("Report generation failed for schedule %s (%s)", sched_id, type(e).__name__)
-
-        # Update schedule timing
+        licensed = report_type_is_licensed(report_type)
         if frequency == "daily":
             next_run = now + timedelta(days=1)
         elif frequency == "weekly":
@@ -208,12 +178,59 @@ def process_due_reports(session):
             next_run = now + timedelta(days=30)
         next_run = next_run.replace(hour=8, minute=0, second=0, microsecond=0)
 
-        session.execute(text("""
-            UPDATE report_schedules
-            SET last_run_at = :now, next_run_at = :next
-            WHERE id = :id
-        """), {"now": now.isoformat(), "next": next_run.isoformat(), "id": sched_id})
-        session.commit()
+        # Claim before generating. A crash after commit can lose this run, but
+        # cannot repeat it. Edits can change delivery details without moving the due time.
+        try:
+            claimed = session.execute(text("""
+                UPDATE report_schedules
+                SET last_run_at = :now, next_run_at = :next
+                WHERE id = :id AND is_active IS TRUE AND next_run_at = :next_run_at
+                  AND name = :name AND report_type = :report_type AND frequency = :frequency
+                  AND recipients = :recipients AND filters IS NOT DISTINCT FROM :filters
+            """), {**row, "now": now.isoformat(), "next": next_run.isoformat()})
+            session.commit()
+        except Exception as e:
+            session.rollback()
+            log.error("Could not claim report schedule %s (%s)", sched_id, type(e).__name__)
+            continue
+        if claimed.rowcount != 1:
+            continue
+
+        if not licensed:
+            # The claim advances the schedule so the skip is logged once per period.
+            log.warning("Report '%s' (schedule %s, type=%s) skipped: report type entitlement is unavailable",
+                        name, sched_id, report_type)
+            continue
+
+        try:
+            recipients = json.loads(row["recipients"]) if row["recipients"] else []
+        except (json.JSONDecodeError, TypeError):
+            recipients = []
+        try:
+            filters = json.loads(row["filters"]) if row["filters"] else {}
+        except (json.JSONDecodeError, TypeError):
+            filters = {}
+
+        try:
+            if report_type == 'program_report':
+                from modules.organizations.services import validate_program_recipients
+                validate_program_recipients(session, filters, recipients)
+            html = generator(session, filters)
+            from core.branding_name import email_brand_name
+            subject = f"{email_brand_name(session)} Report: {name}"
+            sent = 0
+            for recip in recipients:
+                if report_type == 'program_report':
+                    validate_program_recipients(session, filters, [recip])
+                if send_report_email(smtp_config, recip.strip(), subject, html):
+                    sent += 1
+            if sent != len(recipients):
+                log.error("Report delivery failed for schedule %s (%s/%s sent)", sched_id, sent, len(recipients))
+            else:
+                log.info(f"Report '{name}' (type={report_type}) sent to {sent}/{len(recipients)} recipients")
+        except Exception as e:
+            session.rollback()
+            log.error("Report generation or delivery failed for schedule %s (%s)", sched_id, type(e).__name__)
 
 
 # =============================================================================
