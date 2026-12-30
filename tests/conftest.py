@@ -20,6 +20,7 @@ import uuid
 import pytest
 import requests
 from pathlib import Path
+from _pytest_temp import pytest_configure as pytest_configure
 from helpers import login as _shared_login, restart_backend as _restart_backend_impl
 
 # ---------------------------------------------------------------------------
