@@ -147,7 +147,8 @@ BASELINE = {
     # One more lookup for rack printers sharing a host or serial before opening the connection.
     'ams/refresh': (8, 200, {'success': True, 'slots': [TAG_SLOT],
                              'message': 'The printer is reading slot 1 again. The spool details update when it reports back.'}, ['rfid']),
-    'ams/0/slots/0': (7, 200, {'success': True, 'result': 'success'}, ['tray']),
+    # The eighth statement reads the slot again after the monitor saved what it held.
+    'ams/0/slots/0': (8, 200, {'success': True, 'result': 'success'}, ['tray']),
     'plug/on': (1, 200, {'power_state': True}, ['power_on']),
     'plug/off': (2, 200, {'power_state': True}, ['power_off']),
     'plug/toggle': (1, 200, {'power_state': True}, ['power_toggle']),
