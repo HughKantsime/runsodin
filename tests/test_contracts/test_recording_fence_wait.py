@@ -156,11 +156,11 @@ def test_fence_breaks_writer_cycle_before_deadlock_check(review_db):
 
 @postgres
 @pytest.mark.parametrize('deadlock_ms', [200, 1000])
-def test_each_lock_uses_the_smaller_of_deadlock_and_remaining_budget(review_db, monkeypatch, deadlock_ms):
+def test_locks_share_one_budget_under_the_deadlock_check(review_db, monkeypatch, deadlock_ms):
     settings = []
-    # Charge two earlier lock calls 200 ms each in the default case, without
-    # making the test sensitive to the machine's speed or delaying PostgreSQL.
-    elapsed = 200 if deadlock_ms == 1000 else 0
+    # Charge two earlier lock calls a fixed time each, without making the
+    # test sensitive to the machine's speed or delaying PostgreSQL.
+    elapsed = 200 if deadlock_ms == 1000 else 30
     ticks = iter([0, elapsed, elapsed, 2 * elapsed] + [2 * elapsed] * 64)
     monkeypatch.setattr(authority, 'time', SimpleNamespace(monotonic_ns=lambda: next(ticks) * 1_000_000))
 
@@ -176,7 +176,7 @@ def test_each_lock_uses_the_smaller_of_deadlock_and_remaining_budget(review_db, 
         fence_authorization(db, preparation=True, retirement_proofs=True)
     relations = sorted((*authority.RELATIONS, *authority.RETIREMENT_PROOF_RELATIONS, 'audit_logs'))
     assert [sql for sql, _ in settings] == [f'LOCK TABLE public.{r} IN SHARE MODE' for r in relations]
-    expected = [100] * 34 if deadlock_ms == 200 else [250, 250] + [100] * 32
+    expected = [100, 70] + [40] * 32 if deadlock_ms == 200 else [500, 300] + [100] * 32
     assert [value for _, value in settings] == expected
 
 
