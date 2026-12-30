@@ -9,6 +9,7 @@ from core.base import AlertType, AlertSeverity
 
 import logging
 import time
+from contextlib import contextmanager
 from time import monotonic
 from typing import Optional
 
@@ -41,6 +42,18 @@ def _education_policy():
         return None
 
 
+@contextmanager
+def _start_transaction():
+    with get_db() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+
+
 @retry_production_linkage
 def job_started(
     printer_id: int,
@@ -61,37 +74,36 @@ def job_started(
     job id to compare, the start neither resumes nor closes anything.
     """
     try:
-        with get_db() as conn:
-            from core.attempt_start_observation import observe_start
-            conn.execute('BEGIN IMMEDIATE')
-            try:
-                result=observe_start(conn,printer_id=printer_id,filename=job_name,job_name=job_name,
-                    physical_values={'started_at':conn.execute('SELECT '+sql.now()).fetchone()[0],
-                                     'total_layers':total_layers,**({'job_id':physical_job_id} if physical_job_id else {})},
-                    source='printer-event-first-start',witnessed=witnessed,
-                    allow_physical_resume=observed_elapsed is not None and bool(physical_job_id or (job_name and job_name!='Unknown')),
-                    observed_elapsed=observed_elapsed,observed_job_id=physical_job_id)
-                job_id=result.id
-                education_result={'education_owned':result.education_sensitive,'education_reserved':result.education_sensitive}
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
-            cancel_bed_cooled_monitor(printer_id)
-            if not result.fresh:
-                if witnessed and not result.education_sensitive:
-                    from modules.notifications.print_started import notify_start
-                    notify_start(printer_id, job_id)
-                return job_id
+        from core.attempt_start_observation import observe_start
+        from core.attempt_start_transaction import retry_start_transaction
+
+        started_at = None
+
+        def record(conn):
+            nonlocal started_at
+            if started_at is None:
+                started_at = conn.execute('SELECT ' + sql.now()).fetchone()[0]
+            result = observe_start(conn, printer_id=printer_id, filename=job_name, job_name=job_name,
+                physical_values={'started_at': started_at, 'total_layers': total_layers,
+                                 **({'job_id': physical_job_id} if physical_job_id else {})},
+                source='printer-event-first-start', witnessed=witnessed,
+                allow_physical_resume=observed_elapsed is not None and bool(physical_job_id or (job_name and job_name != 'Unknown')),
+                observed_elapsed=observed_elapsed, observed_job_id=physical_job_id)
+            return result.id, result
+
+        job_id, result = retry_start_transaction(printer_id, log, _start_transaction, record)
+        cancel_bed_cooled_monitor(printer_id)
+        if not result.fresh:
+            if witnessed and not result.education_sensitive:
+                from modules.notifications.print_started import notify_start
+                notify_start(printer_id, job_id)
+            return job_id
 
         from core.job_timeline import for_attempt
         for_attempt(job_id, "started")
         log.info("Job started on printer %s (print_jobs.id=%s)", printer_id, job_id)
 
-        if education_result and (
-            education_result.get("education_owned")
-            or education_result.get("education_reserved")
-        ):
+        if result.education_sensitive:
             return job_id
 
         try:

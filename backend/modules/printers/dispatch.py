@@ -25,6 +25,7 @@ import logging
 import time
 
 from core.print_payload_snapshot import PrintFileProblem, print_file_problem
+from core.dispatch_target_guard import DATABASE_BUSY
 from modules.printers.telemetry.bambu.project_reply import ProjectOutcomeUnknown, ProjectRejected
 
 log = logging.getLogger("odin.dispatch")
@@ -995,10 +996,10 @@ def attempt_dispatch(printer_id: int, *, after_plate_clear=False, replay=False, 
             save_marker(printer_id, after_plate_clear=after_plate_clear, idle_start=idle_start,
                         waking_job=job["id"], waking_plug=msg.plug)
             return False
-        if isinstance(msg, PowerWait):
+        if isinstance(msg, PowerWait) or msg == DATABASE_BUSY:
             if not idle_start:  # Booking retries already have a marker with stricter checks.
                 from modules.printers.quiet_dispatch import save_marker
-                save_marker(printer_id, after_plate_clear=after_plate_clear)
+                save_marker(printer_id, after_plate_clear=after_plate_clear, only_if_absent=msg == DATABASE_BUSY)
             return False
         if attempt and attempt.reason:
             # A failed printer check applies to every candidate, including

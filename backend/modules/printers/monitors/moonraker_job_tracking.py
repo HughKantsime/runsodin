@@ -21,22 +21,30 @@ class MoonrakerJobTracking:
         nozzle_target = status.nozzle_target
 
         try:
-            with engine.begin() as conn:
-                from core.registry import registry
+            from core.attempt_start_observation import observe_start
+            from core.attempt_start_transaction import retry_start_transaction
 
-                from core.attempt_start_observation import observe_start
-                witnessed = (not getattr(self, '_first_look_open', True)
-                             and self._prev_state in ('IDLE', 'FAILED'))
-                observed=observe_start(conn,printer_id=self.printer_id,protocol='moonraker',
-                    filename=filename,job_name=filename,physical_values={
-                        'job_id':f'mk_{int(time.time())}',
-                        'started_at':to_storage_utc(datetime.now(timezone.utc)),
-                        'total_layers':total_layers,'bed_temp_target':bed_target,
-                        'nozzle_temp_target':nozzle_target},source='moonraker-first-start',witnessed=witnessed,allow_physical_resume=True,observed_elapsed=getattr(status,'total_duration',None))
-                self._current_job_db_id=observed.id
-                self._last_filename=filename
-                education_sensitive=observed.education_sensitive
-                generic_reserved=observed.reserved
+            witnessed = (not getattr(self, '_first_look_open', True)
+                         and self._prev_state in ('IDLE', 'FAILED'))
+            physical_values = {
+                'job_id': f'mk_{int(time.time())}',
+                'started_at': to_storage_utc(datetime.now(timezone.utc)),
+                'total_layers': total_layers, 'bed_temp_target': bed_target,
+                'nozzle_temp_target': nozzle_target,
+            }
+
+            def record(conn):
+                observed = observe_start(conn, printer_id=self.printer_id, protocol='moonraker',
+                    filename=filename, job_name=filename, physical_values=physical_values,
+                    source='moonraker-first-start', witnessed=witnessed, allow_physical_resume=True,
+                    observed_elapsed=getattr(status, 'total_duration', None))
+                self._current_job_db_id = observed.id
+                self._last_filename = filename
+                return observed
+
+            observed = retry_start_transaction(self.printer_id, log, engine.begin, record)
+            education_sensitive = observed.education_sensitive
+            generic_reserved = observed.reserved
             from modules.notifications.services import cancel_bed_cooled_monitor, notify_start
             cancel_bed_cooled_monitor(self.printer_id)
             if not observed.fresh:

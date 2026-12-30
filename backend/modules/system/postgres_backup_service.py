@@ -19,7 +19,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from modules.system.backup_failure_alerts import report_backup_failure
+from core.bounded_table_lock import lock_refused
+from modules.system.backup_failure_alerts import BackupBusy, report_backup_failure
 
 from sqlalchemy import Enum as SQLAlchemyEnum, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -227,7 +228,7 @@ def _validate_canonical_public_executables(connection) -> None:
 
 
 def validate_live_postgres_objects(
-    database_url: str, *, password_file: str | None = None
+    database_url: str, *, password_file: str | None = None, startup: bool = False
 ) -> None:
     """Refuse to capture unrelated objects from the live public schema."""
     engine = create_database_engine(
@@ -239,7 +240,7 @@ def validate_live_postgres_objects(
             import importlib
             importlib.import_module("core.schema.migrations.026_global_order_origins").validate(connection)
             from core.power_target_operations import _history
-            _history(connection)
+            _history(connection, startup=startup)
             inspector = inspect(connection)
             if set(inspector.get_table_names(schema="public")) != set(canonical_tables()):
                 raise BackupValidationError("Live public schema contains noncanonical tables")
@@ -339,6 +340,7 @@ def create_postgres_backup(
     maintenance_password_file: str | None = None,
     base_dir: Path | None = None,
     prefix: str = "odin_backup_",
+    startup: bool = False,
 ) -> tuple[Path, dict[str, object]]:
     maintenance_password_file = _require_distinct_maintenance_secret(
         password_file, maintenance_password_file
@@ -364,7 +366,12 @@ def create_postgres_backup(
     ]
     for table_name in sorted(canonical_tables()):
         command.extend(["--table", f"public.{table_name}"])
-    validate_live_postgres_objects(database_url, password_file=password_file)
+    try:
+        validate_live_postgres_objects(database_url, password_file=password_file, startup=startup)
+    except SQLAlchemyError as exc:
+        if not startup and lock_refused(exc):
+            raise BackupBusy() from exc
+        raise
     with restore_lock(paths.lock):
         try:
             dump_started = time.monotonic()

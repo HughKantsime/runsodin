@@ -1,6 +1,7 @@
 """Private prospective valuation inputs; no amount, commit or public projection."""
 from dataclasses import dataclass
 from sqlalchemy import text
+from core.bounded_table_lock import lock_tables
 from core.dispatch_observation_executor import TransactionView
 from core.economic_source_creation import SourceCreationError
 
@@ -20,7 +21,7 @@ def fence_material_membership(executor, scope, plan, attempt_id):
     context = _fresh_capture_context(executor, scope, plan, attempt_id)
     view = TransactionView(executor)
     if view.dialect.name == 'postgresql':
-        view.execute(text('LOCK TABLE public.filament_slots, public.print_files, public.spools IN SHARE MODE NOWAIT'))
+        lock_tables(executor, ('filament_slots', 'print_files', 'spools'), 'SHARE', total_ms=500)
     else:
         view.execute(text('UPDATE spools SET id=id WHERE 0'))
     scope.checkpoint(executor)
@@ -93,7 +94,7 @@ def freeze_unit_valuation(executor, scope, plan, attempt_id, material_plan, mate
             raise SourceCreationError('Selected valuation source disappeared')
     # This fence also stabilizes missing configuration, without changing its writer.
     if view.dialect.name == 'postgresql':
-        view.execute(text('LOCK TABLE public.finance_currency_settings IN SHARE MODE NOWAIT'))
+        lock_tables(executor, ('finance_currency_settings',), 'SHARE', total_ms=500)
     else:
         view.execute(text('UPDATE finance_currency_settings SET currency=currency WHERE 0'))
     config = view.execute(text('SELECT currency FROM finance_currency_settings WHERE owner_scope=:scope AND owner_key=:key' + (' FOR SHARE NOWAIT' if view.dialect.name == 'postgresql' else '')), {'scope': target['owner_scope'], 'key': target['owner_key']}).first()  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fragment: lock suffix selected from the closed set {'', ' FOR SHARE NOWAIT'}; values are bound

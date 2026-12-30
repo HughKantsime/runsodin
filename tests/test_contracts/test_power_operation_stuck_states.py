@@ -530,9 +530,8 @@ def test_busy_power_history_refuses_dispatch_and_manual_plug(configured, monkeyp
     with _advance_database(engine, 36), _client(engine) as client:
         response = client.post('/jobs/53/dispatch?wait=true')
         assert response.status_code == 400, response.text
-        assert response.json()['detail'] == (
-            'An unresolved dispatch claim or sender blocks dispatch; reconcile before retrying')
-        _refused_power(client, 59, 'on', POWER_REFUSAL)
+        assert response.json()['detail'] == 'The database is busy. Send the job again in a moment.'
+        _refused_power(client, 59, 'on', 'The database is busy. Try the plug command again in a moment.')
     assert failures == ['SQLITE_BUSY', 'SQLITE_BUSY']
     assert caplog.messages.count('Smart plug history could not be checked.') == 2
     assert 'database is locked' not in caplog.text

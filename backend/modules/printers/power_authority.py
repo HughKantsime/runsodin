@@ -1,5 +1,6 @@
 """Private selected-carrier authority for explicit plug requests; no fallback."""
 from core.auth_headers import scoped_token
+from core.bounded_table_lock import lock_tables
 from dataclasses import dataclass, field, replace
 import hmac
 import os
@@ -34,8 +35,7 @@ class ManualPowerAuthority:
                 db.execute(text("SET LOCAL lock_timeout='2000ms'"))
                 tables = ('api_tokens', 'users') if self.auth_kind == 'scoped_api_key' else (
                     ('token_blacklist', 'users') if self.auth_kind in ('session_jwt', 'bearer_jwt') else ('users',))
-                db.execute(text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- verified safe: internal constant SQL fragments only; all values bound
-                    'LOCK TABLE ' + ','.join(tables) + ' IN SHARE ROW EXCLUSIVE MODE NOWAIT'))
+                lock_tables(db, tables, 'SHARE ROW EXCLUSIVE')
             if self.auth_kind in ('session_jwt', 'bearer_jwt'):
                 principal = validate_access_token(self.credential, db)
             elif self.auth_kind == 'scoped_api_key':

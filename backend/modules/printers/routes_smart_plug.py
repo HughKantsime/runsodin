@@ -244,11 +244,25 @@ def _power_receipt(result, *, fenced=True):
     return {"power_state": result}
 
 
+def _capture_authority(db, request, current_user, printer_id, purpose):
+    from core.bounded_table_lock import lock_refused
+    from modules.printers.power_authority import capture
+    from modules.printers.power_fence import PLUG_BUSY
+    try:
+        return capture(db.get_bind(), request, current_user, printer_id, purpose)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    except Exception as exc:
+        if lock_refused(exc):
+            raise HTTPException(409, PLUG_BUSY) from exc
+        raise
+
+
 def _manual_power(command, printer_id, authority):
-    from modules.printers.power_fence import PowerStorageRefusal, UnconfirmedPower
+    from modules.printers.power_fence import PowerBusy, PowerStorageRefusal, UnconfirmedPower
     try:
         return command(printer_id, authority=authority)
-    except UnconfirmedPower as exc:
+    except (PowerBusy, UnconfirmedPower) as exc:
         raise HTTPException(409, str(exc)) from exc
     except PowerStorageRefusal as exc:
         raise HTTPException(409, {'storage_reason': exc.reason, 'message': str(exc)}) from exc
@@ -265,11 +279,7 @@ def plug_power_on(printer_id: int, request: Request, current_user: dict = Depend
         return _power_receipt(smart_plug.power_on(printer_id), fenced=False)
     # Finish the request's read transaction before target-first admission.
     db.rollback()
-    from modules.printers.power_authority import capture
-    try:
-        authority = capture(db.get_bind(), request, current_user, printer_id, 'manual_on')
-    except ValueError as exc:
-        raise HTTPException(422, str(exc))
+    authority = _capture_authority(db, request, current_user, printer_id, 'manual_on')
     return _power_receipt(_manual_power(smart_plug.power_on, printer_id, authority))
 
 
@@ -294,12 +304,8 @@ def _manual_cut(printer_id, request, current_user, db, body, *, toggle):
             confirmed = [p.name for p in busy]
     authority = None
     if kind not in ('homeassistant', 'mqtt'):
-        from modules.printers.power_authority import capture
-        try:
-            authority = capture(db.get_bind(), request, current_user, printer_id,
-                                'manual_toggle' if toggle else 'manual_off')
-        except ValueError as exc:
-            raise HTTPException(422, str(exc))
+        authority = _capture_authority(db, request, current_user, printer_id,
+                                       'manual_toggle' if toggle else 'manual_off')
     try:
         result = _manual_power(command, printer_id, authority) if authority else command(printer_id)
         receipt = _power_receipt(result, fenced=authority is not None)

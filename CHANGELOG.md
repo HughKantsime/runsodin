@@ -38,6 +38,8 @@ All notable changes to O.D.I.N. are documented here.
 - Bambu Lab H3C: fixed a false 'feeding from the wrong position' alert at the start of a job sent from O.D.I.N. The printer's first report could still carry the last layer number of the print before, and O.D.I.N. took that as proof that the new print had begun.
 - PostgreSQL: O.D.I.N. no longer fails to start when a database table is briefly busy during its start-up checks. It now waits and tries again, up to five times.
 - PostgreSQL: playing, downloading, editing or deleting a timelapse no longer fails just because the farm is writing to the database at that moment. O.D.I.N. now waits up to half a second for the tables it needs. If they stay busy longer, the answer is 'busy, try again' (503) instead of a server error.
+- PostgreSQL installs: a print that starts while another request is writing to the same tables is now recorded on Klipper, PrusaLink, Elegoo, Anycubic LAN, OctoPrint, Ultimaker and Raise3D printers. O.D.I.N. tries for a few seconds. Before, it tried once and the print could be missing from Jobs.
+- PostgreSQL: sending a job or switching a smart plug no longer fails just because another request was using the same table at that moment. O.D.I.N. now waits up to half a second; if the database stays busy, the message says so instead of reporting an unresolved dispatch, and an automatic start is tried again.
 
 ## [2.14.0] - 2026-12-28
 

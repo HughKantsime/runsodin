@@ -4,6 +4,7 @@ import logging
 import os
 
 from sqlalchemy import select, or_, text
+from core.bounded_table_lock import lock_refused
 from core.dispatch_claim_schema import PrinterDispatchClaim
 from core.dispatch_sender_schema import DispatchSenderRegistration
 
@@ -11,16 +12,17 @@ _UNKNOWN = "The outcome of an earlier smart plug command is unknown. "
 UNCONFIRMED_POWER = _UNKNOWN + "Print starts and manual plug control for this printer are paused until this is resolved. An administrator can clear it on the printer's page."
 UNCONFIRMED_PLUG = _UNKNOWN + "Manual control of this plug is paused until this is resolved. An administrator can clear it on the printer's page."
 _BUSY = 'An unresolved dispatch claim or sender blocks dispatch; reconcile before retrying'
+DATABASE_BUSY = 'The database is busy. Send the job again in a moment.'
 
 
 def target_blocker(engine, printer_id, physical_key, *, include_claims=False, power_owner=None,
-                   connection=None, destination_key=None):
+                   connection=None, destination_key=None, admission=None):
     """Check and settle power history for both dispatch and plug admission."""
     power_pending = True
     try:
         with (nullcontext(connection) if connection is not None else engine.begin()) as conn:
-            from core.power_target_operations import _history, _settle_rows, _StorageOwner, _SEAL
-            _history(conn)
+            from core.power_target_operations import _check_history, _settle_rows, _StorageOwner, _SEAL
+            _check_history(conn, admission)
             owner = (power_owner if type(power_owner) is _StorageOwner
                      and power_owner.seal is _SEAL and power_owner.process_id == os.getpid() else None)
 
@@ -61,10 +63,10 @@ def target_blocker(engine, printer_id, physical_key, *, include_claims=False, po
                     senders.c.state.in_(('active', 'cleanup_uncertain'))).limit(1)).first():
                 return _BUSY
             return None
-    except Exception:
+    except Exception as exc:
         if power_pending:
             logging.getLogger(__name__).warning('Smart plug history could not be checked.')
-        return _BUSY
+        return DATABASE_BUSY if lock_refused(exc) else _BUSY
 
 
 def unresolved_target(engine, printer_id, physical_key, **kwargs):

@@ -306,6 +306,14 @@
     },
     {
       "classification": "dialect-neutral",
+      "line": 2,
+      "path": "backend/core/bounded_table_lock.py",
+      "pattern": "sqlite3",
+      "reason": "SQLite error constants identify busy and locked refusals. Only PostgreSQL takes table locks.",
+      "source": "import sqlite3"
+    },
+    {
+      "classification": "dialect-neutral",
       "line": 97,
       "path": "backend/core/credential_write_guard.py",
       "pattern": "qmark-parameter",
@@ -938,7 +946,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 54,
+      "line": 55,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -946,7 +954,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 57,
+      "line": 58,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -954,7 +962,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 66,
+      "line": 70,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -962,7 +970,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 104,
+      "line": 127,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -970,7 +978,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 114,
+      "line": 138,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -978,7 +986,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 135,
+      "line": 159,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -986,7 +994,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 137,
+      "line": 161,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -994,7 +1002,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 138,
+      "line": 162,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -1002,7 +1010,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 139,
+      "line": 163,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -1010,7 +1018,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 140,
+      "line": 164,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -1018,7 +1026,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 194,
+      "line": 218,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -1026,7 +1034,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 204,
+      "line": 228,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -1034,7 +1042,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 211,
+      "line": 235,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -2954,7 +2962,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 180,
+      "line": 192,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2962,7 +2970,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 185,
+      "line": 197,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2970,7 +2978,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 190,
+      "line": 202,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2978,7 +2986,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 201,
+      "line": 213,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2986,7 +2994,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 390,
+      "line": 402,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2994,7 +3002,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 395,
+      "line": 407,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -3002,7 +3010,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 399,
+      "line": 411,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -3010,7 +3018,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 409,
+      "line": 421,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -3018,7 +3026,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 483,
+      "line": 495,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -3026,7 +3034,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 486,
+      "line": 498,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -3034,7 +3042,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 489,
+      "line": 501,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -3042,7 +3050,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 501,
+      "line": 513,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -3050,7 +3058,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 663,
+      "line": 675,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
