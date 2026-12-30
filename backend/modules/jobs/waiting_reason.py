@@ -18,6 +18,8 @@ One reason per job, the first that applies:
     dispatch_refused        the last dispatch attempt was refused (detail: the refusal in plain words)
     quiet_hours             scheduled to start after the quiet hours that are in force now (until: their end)
     staggered_start         automatic dispatch deferred this job (until: next start time in the farm zone)
+    printer_offline_long    pending; every otherwise eligible printer (or the pinned one) has been offline
+                            longer than the limit (hours)
     no_printer_can_run_it   pending; no active printer passes the job's pin, target, tags, material and nozzle checks
                             (detail: the missing tag, material or nozzle size)
 
@@ -33,6 +35,7 @@ organization's job on a shared printer, a classmate's job or a controlled part o
 audience. Only the number is shown, with no IDs, names, owners or times from those jobs.
 """
 from datetime import datetime, timedelta, timezone
+from functools import cache
 
 from modules.jobs.not_before import blocks
 from core.printer_display_facts import may_read
@@ -97,11 +100,11 @@ def _tag_text(tags, printers, pinned):
     return f"no printer has the {word} {quoted(tags)} together"
 
 
-def _no_printer(job, printers, authorities, type_refusals, plan, visible, calendar_reason, file):
+def _no_printer(job, printers, authorities, type_refusals, plan, visible, calendar_reason, file, now, offline_hours):
     """The reason no active printer can take this pending job, or None when one can (or it is unknown)."""
     from core.dispatch_identity import ownership_refusal
     from modules.printers.services import known_nozzle_misfit, matches_protocol_target
-    from modules.jobs.scheduler_planning import nozzle_wait
+    from modules.jobs.scheduler_planning import _long_offline, nozzle_wait
     from modules.jobs.pinning import job_pin
     from modules.jobs.scheduler import _printer_identity, _same_printer_model
     owner = {"charged_to_org_id": job.charged_to_org_id}
@@ -149,6 +152,10 @@ def _no_printer(job, printers, authorities, type_refusals, plan, visible, calend
         if wait := nozzle_wait(file.nozzle_diameter, checks, loaded_only=len(eligible) < len(tagged)):
             return {"code": "no_printer_can_run_it", **(wait if describe else {})}
         eligible = [p for p in eligible if checks.get(p.id) is None]
+    if eligible and (hours := offline_hours()):
+        eligible = [p for p in eligible if not _long_offline(p, now, hours)]
+        if not eligible:
+            return {"code": "printer_offline_long", "hours": hours}
     if pin is None and job.printer_id is None and job.quantity is not None:
         return calendar_reason(job, [p.id for p in eligible])
     return None
@@ -335,6 +342,7 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None, print_p
 
     if pending:
         from core.print_file_binding import target_printers
+        from core.scheduler_settings import get_skip_offline_hours
         from sqlalchemy.orm import object_session
         from modules.jobs.pinning import BLOCKING, cached_job_issue
         from modules.jobs.scheduler import _printer_authority
@@ -342,6 +350,11 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None, print_p
         from modules.jobs.scheduler_planning import file_requirements
         from modules.printers.models import Printer
         from modules.printers.services import dispatch_refusal, dispatch_type_refusal
+
+        @cache
+        def offline_hours():
+            return get_skip_offline_hours(db)
+
         printers = active_printers
         if printers is None:
             printers = db.query(Printer).filter(Printer.is_active.is_(True)).all()
@@ -359,5 +372,6 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None, print_p
                          or file.file_org not in (None, job.charged_to_org_id)
                          or file.model_org not in (None, job.charged_to_org_id)):
                 file = None
-            job.waiting_reason = _no_printer(job, printers, authorities, type_refusals, plan, visible, calendar_reason, file)
+            job.waiting_reason = _no_printer(job, printers, authorities, type_refusals, plan, visible, calendar_reason,
+                                             file, now, offline_hours)
     return jobs

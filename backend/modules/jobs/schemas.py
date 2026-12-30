@@ -152,18 +152,23 @@ class WaitingReason(BaseModel):
     """Why a queued job is not printing (modules.jobs.waiting_reason). Computed on read."""
     code: Literal["awaiting_approval", "on_hold", "scheduled_later", "needs_filament_mapping",
                   "printer_offline", "printer_busy", "dispatch_refused", "quiet_hours", "staggered_start", "plate_clear", "printer_reserved",
-                  "outside_available_hours", "longer_than_available_hours", "circuit_limit", "no_printer_can_run_it"]
+                  "outside_available_hours", "longer_than_available_hours", "circuit_limit", "no_printer_can_run_it",
+                  "printer_offline_long"]
     circuit_name: Optional[str] = None
     detail: Optional[str] = None
     until: Optional[datetime] = None
     # The printer to open, only when the caller may read it.
     printer_id: Optional[int] = None
     ahead: Optional[int] = None
+    hours: Optional[int] = None
     nozzle: Optional[dict[str, str]] = None
 
     @model_serializer(mode='wrap')
     def serialize_waiting_reason(self, handler):
         result = handler(self)
+        if self.code == 'printer_offline_long':
+            return {'code': self.code, 'hours': self.hours}
+        result.pop('hours', None)
         if self.circuit_name is None:
             result.pop('circuit_name', None)
         if not self.ahead:
