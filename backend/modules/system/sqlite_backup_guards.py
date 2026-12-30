@@ -391,6 +391,15 @@ def validate_printer_tables(connection, columns):
                                         (index.name,)).fetchone()
             if not stored or _normalized_schema_sql(stored[0]) != _normalized_schema_sql(CreateIndex(index).compile(dialect=dialect())):
                 raise BackupValidationError(f'Backup has an incomplete {description} index')
+    deleted = importlib.import_module('core.schema.migrations.123_archive_deleted')
+    if deleted.COLUMN in columns.get('print_jobs', ()) or (
+            'migration_id' in columns.get('odin_schema_migrations', ()) and connection.execute(
+                'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (deleted.MIGRATION_ID,)).fetchone()):
+        shape = connection.execute(
+            """SELECT type, "notnull", dflt_value, hidden FROM pragma_table_xinfo('print_jobs') WHERE name=?""",
+            (deleted.COLUMN,)).fetchone()
+        if shape != ('TIMESTAMP', 0, None, 0):
+            raise BackupValidationError('Backup has an invalid archive deletion time')
     wake = importlib.import_module('core.schema.migrations.120_plug_wake_failed')
     if 'migration_id' in columns.get('odin_schema_migrations', ()) and connection.execute(
             'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (wake.MIGRATION_ID,)).fetchone():

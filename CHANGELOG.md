@@ -53,6 +53,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Archives: an archive you delete stays deleted. Before, it came back the next time O.D.I.N. was restarted.
 - The hourly clean-up no longer pauses the web pages or blocks saving while it checks stored plate pictures.
 - Jobs: the 'Last prints of this file' line in a job's details now shows on farms whose uploaded files are large. Before, the lookup ran out of its quarter-second allowance every time and the line was silently missing.
 - Smart plugs: when a waiting automatic start has to switch the printer's plug on first, O.D.I.N. now waits up to 10 minutes for the printer to boot and then starts the job. Before, it checked once within 30 seconds and the job stayed where it was.

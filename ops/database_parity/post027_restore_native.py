@@ -1481,6 +1481,7 @@ def main(root, timings, unit=None):
                            "VALUES(990088,990046,'running',CURRENT_TIMESTAMP,990088)"))
             c.execute(text("INSERT INTO print_jobs(id,printer_id,printer_name,deleted_printer_public,started_at,status) "
                            "VALUES(990070,990070,'Retired workshop',TRUE,CURRENT_TIMESTAMP,'completed')"))
+            c.execute(text("UPDATE print_jobs SET archive_deleted_at='2027-01-03 17:00:00+00' WHERE id=990070"))
             c.execute(text("DELETE FROM printers WHERE id=990070"))
             c.execute(text("UPDATE jobs SET not_before='2027-01-03 17:30:00' WHERE id=990034"))
             c.execute(text("INSERT INTO alert_external_handoffs(id,user_id,org_id,printer_id,job_id,spool_id,"
@@ -1607,6 +1608,7 @@ def main(root, timings, unit=None):
             next_id = c.execute(text("INSERT INTO spool_weight_readings(spool_id,kind,grams,recorded_at) "
                                      "VALUES(990046,'ams',16.5,CURRENT_TIMESTAMP) RETURNING id")).scalar_one()
             assert next_id > restored_max
+            assert c.execute(text("SELECT archive_deleted_at='2027-01-03 17:00:00+00' FROM print_jobs WHERE id=990070")).scalar_one()
             assert c.execute(text("SELECT printer_id,printer_name,deleted_printer_public FROM print_jobs "
                                   "WHERE id=990070")).one() == (990070, 'Retired workshop', True)
             assert c.execute(text("SELECT applies_to,applies_to_values FROM maintenance_tasks "

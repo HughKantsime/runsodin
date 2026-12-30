@@ -435,6 +435,16 @@ def delete_archive(
     org_id = assert_archive_access(db, archive_id, user)
     require_org_write(user, org_id, "archive")
 
+    # Serialize with creation on the print row. Check for duplicates in a
+    # fresh statement after any concurrent deletion has finished.
+    print_id = db.scalar(text(
+        "UPDATE print_jobs SET id=id WHERE id=(SELECT print_job_id FROM print_archives WHERE id=:id) "
+        "RETURNING id"), {"id": archive_id})
+    if print_id is not None:
+        db.execute(text(
+            "UPDATE print_jobs SET archive_deleted_at=CURRENT_TIMESTAMP WHERE id=:print_id "
+            "AND NOT EXISTS (SELECT 1 FROM print_archives WHERE print_job_id=:print_id AND id<>:id)"),
+            {"print_id": print_id, "id": archive_id})
     db.execute(text("DELETE FROM print_archives WHERE id = :id"), {"id": archive_id})
     db.commit()
     return {"status": "deleted"}
