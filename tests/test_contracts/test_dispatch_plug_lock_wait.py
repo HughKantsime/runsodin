@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import event, text
 from sqlalchemy.exc import OperationalError
 
+from license_manager import license_clock
 from modules.printers import dispatch, power_fence, quiet_dispatch
 from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
 from tests.test_contracts.test_plug_wake import marker
@@ -44,6 +45,9 @@ def statements(engine):
 def test_statement_sequences(configured, monkeypatch):
     engine, _ = configured
     _inert_commands(monkeypatch)
+    # The first licence check of a process saves a clock checkpoint, six statements that depend on
+    # what ran before this test. Save it now, outside the counted part.
+    license_clock().sample(persist=True)
     with _client(engine) as client:
         with statements(engine) as plug:
             assert client.post(ON).status_code == 200
@@ -52,10 +56,10 @@ def test_statement_sequences(configured, monkeypatch):
     for name, sql in [('dispatch', send), ('plug', plug)]:
         print(engine.dialect.name, name, len(sql))
         if engine.dialect.name == 'sqlite':
-            # Ordered statement text, excluding bound values, on 95cd81540.
+            # Ordered statement text, excluding bound values, on 95cd81540, without the checkpoint.
             digest = sha256('\n'.join(sql).encode()).hexdigest()
             assert (len(sql), digest) == {
-                'dispatch': (98, '1935d07ff999be09ecbca46daf13476f9002e1c74391068a7f2cfdb699e2bede'),
+                'dispatch': (92, 'b7d7a080cf357526dcaa958bd25517d71a4af237a511d8f17c3d4b977494320a'),
                 'plug': (326, 'ddeef05b499ac2c59bcbfaa9257d7b356f69b7f2c67913a9d83e780e2474dc4e'),
             }[name]
 
