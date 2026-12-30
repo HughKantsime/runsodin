@@ -21,6 +21,7 @@ All notable changes to O.D.I.N. are documented here.
 - Jobs: sending a job to a printer that is switched off at its plug now says the printer is starting up and to send the job again when it is online. When a plug does not confirm that it switched on, or a printer does not come up after an automatic wake, the job's waiting line says so.
 - Jobs: the 'Last prints of this file' line in a job's details now shows on farms whose uploaded files are large. Before, the lookup ran out of its quarter-second allowance every time and the line was silently missing.
 - The hourly clean-up no longer pauses the web pages or blocks saving while it checks stored plate pictures.
+- A scheduled report is no longer emailed again and again when the database cannot be written at that moment.
 
 ## [2.14.0] - 2026-12-28
 
