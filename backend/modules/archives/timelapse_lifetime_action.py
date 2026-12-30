@@ -632,7 +632,8 @@ def retire_sealed_lifetime(engine,root,tid,evidence,*,expected_nonce,budget=None
     if type(evidence) is not ActionCredential or evidence.purpose!='retire':_refuse('unknown_authority')
     from core.timelapse_request_budget import VerificationBudget
     budget=budget or VerificationBudget();budget.check()
-    with acquire_media_guard(root,tid) as guard,_root(root) as (root_fd,identity):
+    with acquire_media_guard(root,tid,wait_seconds=budget.media_wait_seconds,
+                             wait_deadline=budget.deadline) as guard,_root(root) as (root_fd,identity):
         guard.assert_root_identity(identity)
         plan=_refresh(engine,evidence,tid,expected_nonce,identity,guard=guard,budget=budget)
         handoff=[]

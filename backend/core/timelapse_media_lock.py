@@ -113,9 +113,11 @@ class MediaGuard:
         return self
     def __exit__(self,*args):self.close()
 
-def _lock(descriptor, wait_seconds):
+def _lock(descriptor, wait_seconds, wait_deadline=None):
     busy = 'Media lock is held by another operation'
     deadline = time.monotonic() + wait_seconds
+    if wait_deadline is not None:
+        deadline = min(deadline, wait_deadline)
     while True:
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -147,7 +149,7 @@ def _ensure_work_lock(directory,root_identity):
         _close_once([descriptor])
 
 
-def acquire_media_guard(root,timelapse_id,*,create=True,wait_seconds=0,name='media.lock'):
+def acquire_media_guard(root,timelapse_id,*,create=True,wait_seconds=0,name='media.lock',wait_deadline=None):
     """Private retained directories; only lock FD may be passed to a child."""
     if type(timelapse_id) is not int or not 1<=timelapse_id<=(1<<63)-1:_refuse()
     if type(name) is not str or name not in ('media.lock','work.lock'):_refuse()
@@ -169,7 +171,7 @@ def acquire_media_guard(root,timelapse_id,*,create=True,wait_seconds=0,name='med
             if name=='work.lock':raise _WorkMissing('Work lock is missing') from None
             raise
         identity=_lock_identity(descriptor,root_identity)
-        _lock(descriptor,wait_seconds)
+        _lock(descriptor,wait_seconds,wait_deadline)
         if create:
             # Only the folder owner may change .locks, before pinning its link count.
             if _fingerprint(os.stat(name,dir_fd=directory,follow_symlinks=False))!=_fingerprint(identity):_refuse()

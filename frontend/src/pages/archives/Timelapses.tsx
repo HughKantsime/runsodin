@@ -53,6 +53,7 @@ function RecordingPicture({ row }: { row: Timelapse }) {
   </div>
 }
 function deletionMessage(detail: string | undefined, t: Translate) {
+  if (detail === 'The recording is busy. Please try again.') return t('tl.busy')
   const prefix = 'Timelapse retirement refused: '
   if (detail?.startsWith(prefix)) return t('tl.delete_refused', { code: detail.slice(prefix.length) })
   return detail || t('tl.delete_error')

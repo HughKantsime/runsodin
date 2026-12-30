@@ -72,6 +72,20 @@ it.each(['de', 'es', 'it', 'ja'] as const)('names the %s retry button in Foundry
   } finally { delete document.documentElement.dataset.themeFamily }
 })
 
+it('localizes a busy deletion and waits for an explicit retry', async () => {
+  const detail = 'The recording is busy. Please try again.'
+  const requests = await attemptDelete(() => Response.json({
+    detail, error: { code: 'http_error', detail, retriable: true },
+  }, { status: 503, headers: { 'Retry-After': '1' } }), false, 'de')
+  const dialog = within(screen.getByRole('alertdialog'))
+  const t = translator('de')
+  expect(dialog.getByRole('alert').textContent).toBe(t('tl.busy'))
+  expect(requests).toHaveLength(1)
+  fireEvent.click(dialog.getByRole('button', { name: t('tl.retry_delete') }))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  expect(requests).toEqual([requests[0], requests[0]])
+})
+
 it('explains an ordinary refusal with the support code and the plain deletion warning', async () => {
   await attemptDelete(() => Response.json({ detail: 'Timelapse retirement refused: manifest_limit' }, { status: 503 }))
   expect(screen.getByRole('alert').textContent).toBe('ODIN could not delete this recording. Try again. If it keeps failing, give support this code: manifest_limit.')

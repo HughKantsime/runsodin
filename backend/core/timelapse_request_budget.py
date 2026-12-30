@@ -4,7 +4,8 @@ from modules.archives.timelapse_retirement import _refuse
 
 
 class VerificationBudget:
-    def __init__(self):
+    def __init__(self, *, media_wait_seconds=0):
+        self.media_wait_seconds = media_wait_seconds
         self.deadline = time.monotonic() + 60
         self.remaining = 32 * (1 << 30)
         self.batch_time_spent = False

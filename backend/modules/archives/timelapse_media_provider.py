@@ -30,14 +30,13 @@ class TimelapseMediaService:
 
     def retire_sealed_lifetime(self,engine,root,tid,evidence,*,expected_nonce,budget):
         from modules.archives.timelapse_lifetime_action import retire_sealed_lifetime
+        from core.timelapse_manifest import ManifestUnavailable
         from core.timelapse_staging_fs import StagingFilesystemUnavailable
         from core.timelapse_media_errors import RetirementUnavailable
         try:
             receipt = retire_sealed_lifetime(engine,root,tid,evidence,expected_nonce=expected_nonce,budget=budget)
-        except StagingFilesystemUnavailable as error:
-            if error.reason != 'removal_unverified':
-                raise
-            raise RetirementUnavailable(error.reason) from None
+        except (StagingFilesystemUnavailable, ManifestUnavailable) as error:
+            raise RetirementUnavailable(getattr(error, 'reason', 'removal_unverified')) from None
         from .timelapse_posters import remove_poster
         remove_poster(expected_nonce)
         return receipt
