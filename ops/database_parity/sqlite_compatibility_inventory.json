@@ -1906,7 +1906,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 332,
+      "line": 333,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1914,7 +1914,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 738,
+      "line": 739,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1922,7 +1922,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 764,
+      "line": 765,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1930,7 +1930,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 766,
+      "line": 767,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1938,7 +1938,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 776,
+      "line": 777,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1946,7 +1946,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 791,
+      "line": 792,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1954,7 +1954,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 793,
+      "line": 794,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -2823,6 +2823,14 @@
       "pattern": "audited-text-sql",
       "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
       "source": "view.execute(text('UPDATE jobs SET id=id WHERE id=:job'), {'job': candidate})"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 13,
+      "path": "backend/modules/jobs/routes/jobs_crud.py",
+      "pattern": "sqlite3",
+      "reason": "Job detail classifies optional history failures by SQLite result code or PostgreSQL SQLSTATE.",
+      "source": "import sqlite3"
     },
     {
       "classification": "dialect-neutral",
@@ -4062,11 +4070,27 @@
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
+      "source": "'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (history.MIGRATION_ID,)).fetchone():"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 384,
+      "path": "backend/modules/system/sqlite_backup_guards.py",
+      "pattern": "qmark-parameter",
+      "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
+      "source": "stored = connection.execute(\"SELECT sql FROM sqlite_master WHERE type='index' AND name=?\","
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 390,
+      "path": "backend/modules/system/sqlite_backup_guards.py",
+      "pattern": "qmark-parameter",
+      "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
       "source": "'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (wake.MIGRATION_ID,)).fetchone():"
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 387,
+      "line": 395,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4074,7 +4098,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 392,
+      "line": 400,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4082,7 +4106,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 404,
+      "line": 412,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4090,7 +4114,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 409,
+      "line": 417,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4098,7 +4122,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 415,
+      "line": 423,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4106,7 +4130,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 427,
+      "line": 435,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4114,7 +4138,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 430,
+      "line": 438,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4122,7 +4146,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 441,
+      "line": 449,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4130,7 +4154,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 445,
+      "line": 453,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4138,7 +4162,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 457,
+      "line": 465,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4146,7 +4170,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 460,
+      "line": 468,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4154,7 +4178,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 465,
+      "line": 473,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4162,7 +4186,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 469,
+      "line": 477,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4170,7 +4194,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 480,
+      "line": 488,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -4178,7 +4202,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 484,
+      "line": 492,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",

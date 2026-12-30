@@ -10,6 +10,7 @@ from typing import Annotated, List, Literal, Optional
 from datetime import datetime, timedelta, timezone
 import json
 import logging
+import sqlite3
 
 from modules.jobs.education_guard import assert_generic_job_mutation_allowed, assert_generic_model_reference_allowed
 from core.order_production import prepare_job_write, reconcile_job_write
@@ -440,9 +441,21 @@ def get_job(
                 record = FilePrintRecord.model_validate(record).model_dump()
         if record:
             detail["file_print_record"] = record
-    except Exception:
-        logger.warning("File print record unavailable")
+    except Exception as exc:
+        logger.warning("File print record unavailable: %s", _record_failure_reason(exc))
     return detail
+
+
+def _record_failure_reason(exc):
+    error = getattr(exc, "orig", exc)
+    code = getattr(error, "sqlite_errorcode", None)
+    if code == sqlite3.SQLITE_INTERRUPT:
+        return "interrupted"
+    if code is not None and (code & 0xFF) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+        return "busy"
+    if getattr(error, "sqlstate", None) in ("57014", "55P03"):
+        return "timeout"
+    return "error"
 
 
 @router.patch("/{job_id}", response_model=JobResponse, tags=["Jobs"])

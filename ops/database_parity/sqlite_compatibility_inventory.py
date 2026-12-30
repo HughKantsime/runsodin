@@ -23,6 +23,8 @@ AUDITED_TEXT_SQL = {"backend/modules/jobs/manual_run.py", "backend/modules/jobs/
 
 
 CLASSIFICATIONS: dict[str, tuple[str, str]] = {
+    "backend/modules/jobs/routes/jobs_crud.py": (
+        "dialect-neutral", "Job detail classifies optional history failures by SQLite result code or PostgreSQL SQLSTATE."),
     "backend/modules/jobs/file_print_record.py": (
         "sqlite-provider-only", "Optional history disables SQLite busy waits and restores the caller timeout. PostgreSQL uses transaction-local timeouts."),
     "backend/modules/jobs/completion_materials.py": (

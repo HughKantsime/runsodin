@@ -68,8 +68,8 @@ def _time_key(value):
 
 # Candidate links are a superset. Resolve dispatch precedence and permissions
 # only for those prints. Work of other organizations, or of a job that names
-# another file, must not fill the shortlist. Neither print_jobs.scheduled_job_id nor the archive
-# links are indexed, so use set membership instead of correlated scans.
+# another file, must not fill the shortlist. Use set membership instead of correlated
+# scans because print_jobs.scheduled_job_id is not indexed.
 _CANDIDATES = """
     matching_files AS MATERIALIZED (
         SELECT id, job_id, model_id FROM print_files WHERE LOWER(TRIM(file_hash)) = :digest
@@ -112,7 +112,10 @@ def records(db, actor, job_ids, *, printer_id=None):
         AND (s.id IS NULL OR j.print_file_id IS NULL OR j.print_file_id=s.print_file_id)"""
     fields = """j.id AS job_id, j.charged_to_org_id AS org_id, j.model_id,
         f.id AS print_file_id, s.id AS education_submission_id"""
-    education = education_visibility()
+    # Both association branches require Education rows. Avoid walking every
+    # file of the same model for every print on installs with neither kind.
+    education = """(NOT EXISTS (SELECT 1 FROM education_submissions)
+        AND NOT EXISTS (SELECT 1 FROM education_upload_operations)) OR """ + education_visibility()
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- fixed selection and audience predicates, expanding job ids
     targets = text(f"""
         SELECT a.job_id, a.printer_id, a.digest FROM (
