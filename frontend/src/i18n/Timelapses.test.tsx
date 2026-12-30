@@ -1,5 +1,5 @@
 import '../test/preloadLocales'
-import { within, fireEvent, render, screen, waitFor, cleanup } from '@testing-library/react'
+import { act, within, fireEvent, render, screen, waitFor, cleanup } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -24,16 +24,16 @@ function mount(locale: Locale, children: React.ReactNode) {
   render(<QueryClientProvider client={client}><MemoryRouter><I18nProvider localOnly>{children}</I18nProvider></MemoryRouter></QueryClientProvider>)
 }
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.removeItem('odin-locale') })
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.removeItem('odin-locale') })
 
-async function attemptDelete(reply: () => Response, release = false, locale: Locale = 'en') {
+async function prepareDelete(reply: (attempt: number) => Response, release = false, locale: Locale = 'en') {
   const t = translator(locale)
   const row = release ? { ...recording, needs_attention: true, leftovers: [{ relative_path: 'unknown.mp4' }] } : recording
   const requests: unknown[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === 'DELETE') {
       requests.push([url, init.method, init.headers])
-      return requests.length === 1 ? reply() : new Response(null, { status: 204 })
+      return reply(requests.length)
     }
     if (url.startsWith('/api/printers')) return Response.json([])
     if (url === '/api/timelapses/7') return Response.json(row, { headers: { ETag: '"verified"' } })
@@ -41,33 +41,53 @@ async function attemptDelete(reply: () => Response, release = false, locale: Loc
   }))
   mount(locale, <Timelapses />)
   fireEvent.click(await screen.findByText(release ? t('tl.release', { id: 7 }) : t('tl.delete', { id: 7 })))
-  fireEvent.click(await screen.findByText(release ? t('tl.confirm_release') : t('tl.confirm_delete')))
+  return { requests, confirm: await screen.findByText(release ? t('tl.confirm_release') : t('tl.confirm_delete')) }
+}
+
+async function attemptDelete(reply: () => Response, release = false, locale: Locale = 'en') {
+  const { requests, confirm } = await prepareDelete(attempt => attempt === 1 ? reply() : new Response(null, { status: 204 }), release, locale)
+  fireEvent.click(confirm)
   await screen.findByRole('alert')
   return requests
 }
 
-it.each([false, true])('continues only on explicit retry with the same recording version (release %s)', async release => {
-  const requests = await attemptDelete(() => Response.json({
+it.each([false, true])('continues every ten seconds with the same recording version (release %s)', async release => {
+  const { requests, confirm } = await prepareDelete(attempt => attempt === 3 ? new Response(null, { status: 204 }) : Response.json({
     detail: 'Server wording', error: { code: 'timelapse_delete_continues', retriable: true },
   }, { status: 503, headers: { 'Retry-After': '1' } }), release)
+  vi.useFakeTimers()
+  await act(async () => { fireEvent.click(confirm) })
   const dialog = within(screen.getByRole('alertdialog'))
-  const label = release ? 'Retry release' : 'Retry deletion'
-  expect(dialog.getByRole('alert').textContent).toBe(`ODIN needs more time to delete this recording. Press ${label} to continue where it stopped.`)
   const request = [release ? '/api/timelapses/7?release=true' : '/api/timelapses/7', 'DELETE', { 'If-Match': '"verified"' }]
   expect(requests).toEqual([request])
-  fireEvent.click(dialog.getByRole('button', { name: label }))
-  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-  expect(requests).toEqual([request, request])
+  expect(dialog.getByRole('status')).toHaveTextContent("Deleting a long recording. This can take several minutes. Keep this page open. Other printers' recordings can miss frames while it runs.")
+  for (const step of [2, 3]) {
+    expect(dialog.getByRole('status')).toHaveTextContent('Step ' + step)
+    expect(confirm).toBeDisabled()
+    await act(async () => { await vi.advanceTimersByTimeAsync(9999) })
+    expect(requests).toHaveLength(step - 1)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(requests).toHaveLength(step)
+  }
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(requests).toEqual([request, request, request])
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith('/api/timelapses?'))).toHaveLength(3) // first load, partly deleted, done
 })
 
-it.each(['de', 'es', 'it', 'ja'] as const)('names the %s retry button in Foundry', async locale => {
+it.each(['de', 'es', 'it', 'ja'] as const)('names the %s retry button in Foundry after Stop', async locale => {
   document.documentElement.dataset.themeFamily = 'foundry'
   try {
     const t = translator(locale)
-    await attemptDelete(() => Response.json({ error: { code: 'timelapse_delete_continues' } }, { status: 503 }), false, locale)
+    const { confirm } = await prepareDelete(() => Response.json({ error: { code: 'timelapse_delete_continues' } }, { status: 503 }), false, locale)
+    vi.useFakeTimers()
+    await act(async () => { fireEvent.click(confirm) })
+    const dialog = within(screen.getByRole('alertdialog'))
+    expect(dialog.getByRole('status')).toHaveTextContent(t('tl.delete_progress'))
+    expect(dialog.getByRole('status')).toHaveTextContent(t('tl.delete_step', { step: 2 }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: t('tl.stop_delete') })) })
     const label = t('tl.retry_delete')
     expect(screen.getByRole('button', { name: label })).toBeEnabled()
-    expect(screen.getByRole('alert').textContent).toBe(t('tl.delete_continues', { retry: label }))
+    expect(screen.getByRole('alert').textContent).toBe(t('tl.delete_stopped', { retry: label }))
     expect(screen.getByRole('alert')).toHaveTextContent(label)
   } finally { delete document.documentElement.dataset.themeFamily }
 })

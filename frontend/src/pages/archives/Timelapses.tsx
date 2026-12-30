@@ -67,6 +67,7 @@ function deletionMessage(detail: string | undefined, status: number | undefined,
   return detail || t('tl.delete_error')
 }
 type Selection = { row: Timelapse; etag: string; owner: string; epoch: number }
+type DeleteRun = { stopped: boolean; closed: boolean; wake?: () => void }
 export default function Timelapses() {
   const { t, formatLocale } = useTranslation()
   const foundry = useFoundry()
@@ -79,6 +80,9 @@ export default function Timelapses() {
   const [editing, setEditing] = useState<{ row: Timelapse; owner: string } | null>(null)
   const [error, setError] = useState(''), [pending, setPending] = useState(false), [confirm, setConfirm] = useState(false)
   const generation = useRef(0), pendingRef = useRef(false), controller = useRef<AbortController | null>(null)
+  const deleteRun = useRef<DeleteRun | null>(null)
+  const [progress, setProgress] = useState<{ step: number; stopping?: boolean } | null>(null)
+  const stoppedNote = useRef<HTMLDivElement>(null)
   const playbackController = useRef<AbortController | null>(null)
   const limit = 24
   const rows = useQuery({ queryKey: ['timelapses', owner, printer, status, offset], enabled: !!owner, queryFn: () => timelapses.list({ printer_id: printer || undefined, status: status || undefined, limit, offset }),
@@ -91,13 +95,19 @@ export default function Timelapses() {
   const printerRows = useQuery({ queryKey: ['timelapse-printers', owner], enabled: !!owner, queryFn: () => printers.list() })
   function cancelRequests() {
     generation.current++
+    deleteRun.current?.wake?.()
+    deleteRun.current = null
     controller.current?.abort()
     controller.current = null
     playbackController.current?.abort()
     playbackController.current = null
   }
-  const retire = () => { cancelRequests(); pendingRef.current = false; setPending(false); setSelection(null); setPlaying(null); setConfirm(false) }
+  const retire = () => { cancelRequests(); pendingRef.current = false; setPending(false); setProgress(null); setSelection(null); setPlaying(null); setConfirm(false) }
   useEffect(() => { retire(); setEditing(null); setError(''); setOffset(0); setPrinter(''); setStatus(''); return cancelRequests }, [owner])
+  useEffect(() => {
+    // Release is unavailable on phones. Treat a hidden repeat like a dialog close.
+    if (phone && progress && selection?.row.needs_attention) stopDelete(true)
+  }, [phone, progress, selection])
   const canDelete = user?.role === 'admin' && canDo('printers.edit')
   const canEdit = !!user && ['admin', 'operator'].includes(user.role) && canDo('printers.edit')
   async function prepare(row: Timelapse) {
@@ -122,16 +132,56 @@ export default function Timelapses() {
     } catch (err) { if (current() && epoch === generation.current && !abort.signal.aborted) setError(err instanceof Error ? requestMessage(err, t)! : t('tl.verify_error')) }
     finally { if (current() && epoch === generation.current) { pendingRef.current = false; setPending(false) } }
   }
+  function stopDelete(close: boolean) {
+    const run = deleteRun.current
+    if (!run) return
+    run.stopped = true
+    run.closed = close
+    if (close) { setConfirm(false); setSelection(null) }
+    else setProgress(value => value && { ...value, stopping: true })
+    // Only interrupt the pause. An outstanding request still owns the pending flag.
+    run.wake?.()
+  }
   async function remove() {
     const chosen = selection
     if (!chosen || pendingRef.current || !current() || chosen.owner !== owner || chosen.epoch !== generation.current || !canDelete || !canDo('printers.edit')) return
-    const epoch = chosen.epoch; const abort = new AbortController(); controller.current = abort
+    if (chosen.row.needs_attention && phone) return
+    const { row: { id }, etag, epoch } = chosen
+    const request = chosen.row.needs_attention ? timelapses.release : timelapses.delete
+    const abort = new AbortController(); controller.current = abort
+    const run: DeleteRun = { stopped: false, closed: false }
+    deleteRun.current = run
     pendingRef.current = true; setPending(true); setError('')
     try {
-      if (chosen.row.needs_attention) {
-        if (phone) return
-        await timelapses.release(chosen.row.id, chosen.etag, abort.signal)
-      } else await timelapses.delete(chosen.row.id, chosen.etag, abort.signal)
+      for (let step = 1; ; step++) {
+        try {
+          await request(id, etag, abort.signal)
+          break
+        } catch (err: any) {
+          if (!current() || epoch !== generation.current) return
+          if (run.closed) { void client.invalidateQueries({ queryKey: ['timelapses', owner] }); return }
+          if (err?.status !== 503 || err.code !== 'timelapse_delete_continues') throw err
+          // The recording is partly deleted now: the list must stop offering it for playback.
+          if (step === 1) void client.invalidateQueries({ queryKey: ['timelapses', owner] })
+        }
+        if (!run.stopped) {
+          setProgress({ step: step + 1 })
+          // Give other printers time to save frames between media locks.
+          await new Promise<void>(resolve => {
+            const timer = setTimeout(resolve, 10000)
+            run.wake = () => { clearTimeout(timer); resolve() }
+          })
+          run.wake = undefined
+        }
+        if (!current() || epoch !== generation.current || run.closed) return
+        if (run.stopped) {
+          setError(t('tl.delete_stopped', { retry: retryLabel }))
+          // The Stop button that had the focus goes away.
+          setTimeout(() => stoppedNote.current?.focus())
+          return
+        }
+        if (!canDo('printers.edit')) { retire(); return }
+      }
       if (!current() || epoch !== generation.current) return
       retire(); await client.invalidateQueries({ queryKey: ['timelapses', owner] })
     } catch (err: any) {
@@ -146,11 +196,16 @@ export default function Timelapses() {
         setConfirm(false); setSelection(null)
         setError(t('tl.reconfirm'))
         await client.invalidateQueries({ queryKey: ['timelapses', owner] })
-      } else if (err?.code === 'timelapse_delete_continues') {
-        setError(t('tl.delete_continues', { retry: retryLabel }))
       } else if (chosen.row.needs_attention) setError(t('tl.release_error'))
       else setError(deletionMessage(err?.detail, err?.status, t))
-    } finally { if (current() && epoch === generation.current) { pendingRef.current = false; setPending(false) } }
+    } finally {
+      if (current() && epoch === generation.current) {
+        deleteRun.current = null
+        setProgress(null)
+        pendingRef.current = false
+        setPending(false)
+      }
+    }
   }
   async function retryVideo(row: Timelapse) {
     if (!current() || !canEdit || !canDo('printers.edit') || pendingRef.current) return
@@ -274,12 +329,23 @@ export default function Timelapses() {
     <div className="flex gap-4"><button disabled={!offset} onClick={() => { retire(); setOffset(Math.max(0, offset - limit)) }}>{t('common.previous')}</button><span>{t('vis.page', { page: displayNumber(Math.floor(offset / limit) + 1, t), total: displayNumber(Math.max(1, Math.ceil(total / limit)), t) })}</span><button disabled={offset + limit >= total} onClick={() => { retire(); setOffset(offset + limit) }}>{t('common.next')}</button></div>
     {playing?.owner === owner && playing.epoch === generation.current && <section aria-label={t('tl.player')}><button onClick={retire}>{t('tl.close_player')}</button><video key={`${owner}:${playing.row.id}:${playing.epoch}`} controls autoPlay src={timelapses.streamUrl(playing.row.id, archiveTag(playing.row))} onError={() => playbackError(playing)} /><button onClick={() => play(playing.row)}>{t('tl.retry_play')}</button></section>}
     <TimelapseEditor row={editing?.owner === owner ? editing.row : null} onClose={() => setEditing(null)} onComplete={() => { if (current()) client.invalidateQueries({ queryKey: ['timelapses', owner] }) }} />
-    <ConfirmModal open={dialogOpen} pending={pending}
+    <ConfirmModal open={dialogOpen} pending={pending && !progress} confirmDisabled={pending}
       title={releasing ? t('tl.release_title') : t('tl.delete_title')}
       message={releasing ? t('tl.release_warning') : t('tl.delete_warning')}
       confirmText={error ? retryLabel : releasing ? t('tl.confirm_release') : t('tl.confirm_delete')}
-      onConfirm={remove} onCancel={() => { retire(); setError('') }}>
-      {alert}
+      onConfirm={remove} onCancel={() => { if (progress) stopDelete(true); else { retire(); setError('') } }}>
+      {/* Present before its text, so that screen readers announce the first step; each later step is read alone. */}
+      <div role="status" aria-atomic="false" className={progress ? 'mb-2 text-sm [overflow-wrap:anywhere]' : undefined}>
+        {progress && <>
+          <p>{t('tl.delete_progress')}</p>
+          <p className="mt-2 font-medium">{t('tl.delete_step', { step: displayNumber(progress.step, t) })}</p>
+        </>}
+      </div>
+      {progress && <div className="mb-4 text-sm">
+        <button className="min-h-11 rounded-md border px-4 py-2" data-foundry-ui={foundry ? 'button' : undefined}
+          disabled={progress.stopping} onClick={() => stopDelete(false)}>{t('tl.stop_delete')}</button>
+      </div>}
+      <div ref={stoppedNote} tabIndex={-1} className="outline-none">{alert}</div>
       {releasing && <ul className="mb-4 max-h-48 overflow-auto text-sm [overflow-wrap:anywhere]">
         {active?.row.leftovers?.map(file => <li key={file.relative_path}>{file.relative_path}{file.reason === 'missing' ? t('tl.missing') : ''}</li>)}
       </ul>}

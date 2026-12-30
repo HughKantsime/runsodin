@@ -32,14 +32,14 @@ All notable changes to O.D.I.N. are documented here.
 - Square: stock from an assembly finished after its product's starting count was set could not be sent. ODIN asked for a review that no screen offered. Such assemblies are now ready to send.
 - Timelapses: the video of a very long print is no longer lost. The time ODIN allows for making the video now grows with the number of frames; before, a print of more than about 30 hours could end with no timelapse video on a small host.
 - Timelapses: capturing a frame slows down much less as a recording grows, so long prints keep closer to the interval you set and hold up other printers' recordings less.
-- Timelapses: deleting a recording is much faster, and the time no longer grows with the square of its length. A long recording can still need more than one try; each try continues where the last one stopped.
 - Timelapses: a farm with many recorded frames (more than about 16,000 in all) can delete recordings again, and recordings longer than about 2,300 frames can be deleted.
-- When a long recording needs more than one step to delete, the Timelapses page now says so and that Retry continues where it stopped. Other delete problems no longer show only an internal code. Deleting a recording while another was being saved could cause an internal error, so ODIN now waits briefly.
 - Bambu Lab H3C: fixed a false 'feeding from the wrong position' alert at the start of a job sent from O.D.I.N. The printer's first report could still carry the last layer number of the print before, and O.D.I.N. took that as proof that the new print had begun.
 - PostgreSQL: O.D.I.N. no longer fails to start when a database table is briefly busy during its start-up checks. It now waits and tries again, up to five times.
 - PostgreSQL: playing, downloading, editing or deleting a timelapse no longer fails just because the farm is writing to the database at that moment. O.D.I.N. now waits up to half a second for the tables it needs. If they stay busy longer, the answer is 'busy, try again' (503) instead of a server error.
 - PostgreSQL installs: a print that starts while another request is writing to the same tables is now recorded on Klipper, PrusaLink, Elegoo, Anycubic LAN, OctoPrint, Ultimaker and Raise3D printers. O.D.I.N. tries for a few seconds. Before, it tried once and the print could be missing from Jobs.
 - PostgreSQL: sending a job or switching a smart plug no longer fails just because another request was using the same table at that moment. O.D.I.N. now waits up to half a second; if the database stays busy, the message says so instead of reporting an unresolved dispatch, and an automatic start is tried again.
+- A long recording that needs more than one step to delete is now deleted step by step without pressing Retry; you can stop and continue later. Other delete problems no longer show only an internal code. Deleting a recording while another was being saved could cause an internal error, so ODIN now waits briefly.
+- Timelapses: deleting a recording is much faster, and the time no longer grows with the square of its length. A long recording can still take several minutes.
 
 ## [2.14.0] - 2026-12-28
 

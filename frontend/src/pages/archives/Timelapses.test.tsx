@@ -15,7 +15,7 @@ function mount(principal: any = user) {
   return { client, ...view }
 }
 beforeEach(() => { api.allowed = true; api.list.mockResolvedValue({ timelapses: [row], total: 49 }); api.detail.mockResolvedValue({ row, etag: '"exact-authorized-nonce"' }); api.remove.mockResolvedValue(undefined); api.check.mockResolvedValue(undefined) })
-afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); vi.useRealTimers(); api.remove.mockReset(); api.release.mockReset(); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 test('only cards with a picture load a lazy, versioned image above the text', async () => {
   api.list.mockResolvedValue({ timelapses: [
     { ...row, has_poster: true, poster_version: 'current' },
@@ -148,6 +148,183 @@ test('authorized detail exact ETag is retained for confirmation and duplicate-cl
   expect(api.detail).toHaveBeenCalledWith(17, expect.any(AbortSignal)); expect(api.remove).toHaveBeenCalledTimes(1); expect(api.remove).toHaveBeenCalledWith(17, '"exact-authorized-nonce"', expect.any(AbortSignal))
   await act(async () => finish()); await waitFor(() => expect(screen.queryByRole('button', { name: 'Confirm deletion' })).not.toBeInTheDocument())
 })
+const more = { status: 503, code: 'timelapse_delete_continues' }
+async function advance(ms: number) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+}
+async function beginDelete() {
+  api.list.mockResolvedValue({ timelapses: [row, { ...row, id: 18 }], total: 49 })
+  const view = mount()
+  fireEvent.click(await screen.findByText('Delete recording 17'))
+  const confirm = await screen.findByText('Confirm deletion')
+  vi.useFakeTimers()
+  await act(async () => { fireEvent.click(confirm) })
+  return view
+}
+
+test.each(['wait', 'request'])('Stop during a %s keeps the confirmed version for Retry', async phase => {
+  let finish!: (reason: unknown) => void
+  api.remove.mockRejectedValueOnce(more)
+  if (phase === 'request') api.remove.mockImplementationOnce(() => new Promise((_, reject) => { finish = reject }))
+  await beginDelete()
+  const calls = phase === 'request' ? 2 : 1
+  if (phase === 'request') await advance(10000)
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Stop' })) })
+  if (phase === 'request') {
+    expect(api.remove.mock.calls[1][2].aborted).toBe(false)
+    expect(screen.getByText('Confirm deletion')).toBeDisabled()
+    expect(screen.queryByRole('alert')).toBeNull()
+    await act(async () => finish(more))
+  }
+  await advance(30000)
+  expect(api.remove).toHaveBeenCalledTimes(calls)
+  expect(document.activeElement).toContainElement(screen.getByRole('alert'))
+  expect(screen.getByRole('alert').textContent).toBe('Stopped. Part of this recording is already deleted. Press Retry deletion to continue where it stopped.')
+  await act(async () => { fireEvent.click(screen.getByText('Retry deletion')) })
+  expect(api.remove).toHaveBeenCalledTimes(calls + 1)
+  expect(api.remove).toHaveBeenLastCalledWith(17, '"exact-authorized-nonce"', expect.any(AbortSignal))
+  expect(api.detail).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+})
+
+test.each([
+  ['conflict', { status: 409 }, 'Some files are missing or have changed.', true],
+  ['stale version', { status: 412 }, 'The recording changed.', true],
+  ['refusal', { status: 503, detail: 'Timelapse retirement refused: manifest_limit' }, 'give support this code: manifest_limit.', false],
+  ['network failure', new TypeError('Failed to fetch'), 'ODIN could not confirm the deletion.', false],
+  ['unreadable response', { status: 502 }, 'ODIN could not confirm the deletion.', false],
+] as const)('ends the repeat on %s', async (_, error, message, closed) => {
+  api.remove.mockRejectedValueOnce(more).mockRejectedValueOnce(error)
+  await beginDelete()
+  await advance(40000)
+  expect(api.remove).toHaveBeenCalledTimes(2)
+  expect(screen.getByRole('alert')).toHaveTextContent(message)
+  expect(!screen.queryByRole('alertdialog')).toBe(closed)
+  // One refresh when the recording is partly deleted, one more when the dialog closes on the answer.
+  expect(api.list).toHaveBeenCalledTimes(closed ? 3 : 2)
+  if (!closed) expect(screen.getByText('Retry deletion')).toBeEnabled()
+})
+
+test.each(['unmount', 'printer', 'status', 'page', 'sign out', 'permission', 'Escape', 'backdrop', 'Cancel'])(
+  '%s ends a waiting repeat', async action => {
+    api.remove.mockRejectedValueOnce(more)
+    const { client, unmount } = await beginDelete()
+    expect(screen.getByRole('status')).toHaveTextContent('Step 2')
+    if (action === 'unmount') { unmount(); mount() }
+    if (action === 'printer') fireEvent.change(screen.getByLabelText('Printer filter'), { target: { value: '9' } })
+    if (action === 'status') fireEvent.change(screen.getByLabelText('Status filter'), { target: { value: 'failed' } })
+    if (action === 'page') fireEvent.click(screen.getByText('Next'))
+    if (action === 'sign out') client.setQueryData(['auth', 'me'], null)
+    if (action === 'permission') api.allowed = false
+    if (action === 'Escape') fireEvent.keyDown(document, { key: 'Escape' })
+    if (action === 'backdrop') fireEvent.click(screen.getByRole('alertdialog'))
+    if (action === 'Cancel') fireEvent.click(screen.getByText('Cancel'))
+    await advance(30000)
+    expect(api.remove).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+test('closing during a repeat lets the request finish and prevents another delete meanwhile', async () => {
+  let finish!: (reason: unknown) => void
+  api.remove.mockRejectedValueOnce(more).mockImplementationOnce(() => new Promise((_, reject) => { finish = reject }))
+  await beginDelete()
+  await advance(10000)
+  fireEvent.keyDown(document, { key: 'Escape' })
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(api.remove.mock.calls[1][2].aborted).toBe(false)
+  expect(screen.getByText('Delete recording 18')).toBeDisabled()
+  await act(async () => finish(more))
+  await advance(30000)
+  expect(api.remove).toHaveBeenCalledTimes(2)
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByText('Delete recording 18')).toBeEnabled()
+})
+
+test.each(['Stop', 'Escape'])('%s during a request that finishes the delete', async action => {
+  let finish!: () => void
+  api.remove.mockRejectedValueOnce(more).mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve }))
+  await beginDelete()
+  await advance(10000)
+  if (action === 'Stop') fireEvent.click(screen.getByText('Stop'))
+  else fireEvent.keyDown(document, { key: 'Escape' })
+  await act(async () => finish())
+  await advance(30000)
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(api.remove).toHaveBeenCalledTimes(2)
+  expect(api.list).toHaveBeenCalledTimes(3)
+})
+
+test('closing during a request that then fails refreshes the list', async () => {
+  let fail!: (reason: unknown) => void
+  api.remove.mockRejectedValueOnce(more).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
+  await beginDelete()
+  await advance(10000)
+  fireEvent.keyDown(document, { key: 'Escape' })
+  await act(async () => fail({ status: 412 }))
+  expect(api.list).toHaveBeenCalledTimes(3)
+  expect(screen.getByText('Delete recording 18')).toBeEnabled()
+})
+
+test('losing the administrator role ends a waiting repeat at once', async () => {
+  api.remove.mockRejectedValueOnce(more)
+  const { client } = await beginDelete()
+  const admin = client.getQueryData<any>(['auth', 'me'])
+  await act(async () => { client.setQueryData(['auth', 'me'], { ...admin, role: 'operator' }) })
+  await advance(1)
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  await act(async () => { client.setQueryData(['auth', 'me'], admin) })
+  await advance(30000)
+  expect(api.remove).toHaveBeenCalledTimes(1)
+})
+
+test('switching to phone width closes a repeating release without aborting its current request', async () => {
+  let resize!: () => void, finish!: (reason: unknown) => void
+  const media = { matches: false, addEventListener: (_: string, callback: () => void) => { resize = callback } }
+  vi.stubGlobal('matchMedia', (query: string) => query.includes('pointer: coarse') ? media : { matches: false })
+  try {
+    const attention = { ...row, needs_attention: true, leftovers: [{ relative_path: 'unknown.mp4' }] }
+    api.list.mockResolvedValue({ timelapses: [attention], total: 1 })
+    api.detail.mockResolvedValue({ row: attention, etag: '"verified"' })
+    api.release.mockRejectedValueOnce(more).mockImplementationOnce(() => new Promise((_, reject) => { finish = reject }))
+    mount()
+    fireEvent.click(await screen.findByText('Release recording 17'))
+    const confirm = await screen.findByText('Confirm release')
+    vi.useFakeTimers()
+    await act(async () => { fireEvent.click(confirm) })
+    await advance(10000)
+    expect(api.release).toHaveBeenCalledTimes(2)
+    act(() => { media.matches = true; resize() })
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(api.release.mock.calls[1][2].aborted).toBe(false)
+    await act(async () => finish(more))
+    act(() => { media.matches = false; resize() })
+    await advance(30000)
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(api.release).toHaveBeenCalledTimes(2)
+    expect(api.remove).not.toHaveBeenCalled()
+  } finally { vi.unstubAllGlobals() }
+})
+
+test('the first pending request blocks closing and the repeat blocks other recordings', async () => {
+  let finish!: (reason: unknown) => void
+  api.remove.mockImplementationOnce(() => new Promise((_, reject) => { finish = reject }))
+  await beginDelete()
+  expect(screen.getByText('Cancel')).toBeDisabled()
+  fireEvent.keyDown(document, { key: 'Escape' })
+  fireEvent.click(screen.getByRole('alertdialog'))
+  expect(screen.getByText('Confirm deletion')).toBeDisabled()
+  await act(async () => finish(more))
+  const other = screen.getByText('Delete recording 18')
+  expect(other).toBeDisabled()
+  fireEvent.click(other)
+  expect(api.detail).toHaveBeenCalledTimes(1)
+  await advance(10000)
+  expect(api.remove).toHaveBeenCalledTimes(2)
+  expect(api.remove.mock.calls.map(call => call[0])).toEqual([17, 17])
+})
+
 test('stale412 refreshes list without retry; next confirmation must load new detail', async () => {
   api.remove.mockRejectedValueOnce(Object.assign(new Error('stale'), { status: 412 }))
   mount(); fireEvent.click(await screen.findByRole('button', { name: 'Delete recording 17' })); fireEvent.click(await screen.findByRole('button', { name: 'Confirm deletion' }))

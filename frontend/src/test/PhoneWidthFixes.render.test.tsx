@@ -1285,7 +1285,11 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
     const errors: string[] = []
     page.on('pageerror', error => errors.push(error.message))
-    page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()) })
+    page.on('console', msg => {
+      // Chromium logs the deliberate continuation response for each DELETE.
+      if (msg.location().url === 'http://timelapse.test/api/timelapses/8' && msg.text().includes('status of 503')) return
+      if (msg.type() === 'error') errors.push(msg.text())
+    })
     try {
       await page.route('**/*', route => {
         switch (new URL(route.request().url()).pathname) {
@@ -1298,6 +1302,9 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
             remove_original: false, eligible: 2, eligible_bytes: 4000, archive_only: 1, removed: 1, freed_bytes: 2024,
             delete_pending: 0, failed: 0, reasons: [], last_run: null,
           } })
+          case '/api/timelapses/8': return route.request().method() === 'DELETE'
+            ? route.fulfill({ status: 503, json: { error: { code: 'timelapse_delete_continues' } } })
+            : route.fulfill({ headers: { ETag: '"verified"' }, json: { id: 8, printer_id: 1, status: 'ready', frame_count: 100 } })
           case '/api/timelapses': return route.fulfill({ json: { total: 3, timelapses: [
             { id: 9, printer_id: 1, status: 'failed', frame_count: 3000, can_retry_video: true },
             { id: 7, printer_id: 1,
@@ -1330,6 +1337,19 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       await page.locator('article').getByText(t('tl.only')).waitFor()
       expect(await page.getByRole('button', { name: t('tl.edit', { id: 8 }) }).isDisabled()).toBe(true)
       await page.getByRole('button', { name: t('tl.restore') }).waitFor()
+      for (const family of ['classic', 'foundry']) {
+        await page.evaluate(value => { document.documentElement.dataset.themeFamily = value }, family)
+        await page.getByRole('button', { name: t('tl.delete', { id: 8 }) }).click()
+        const dialog = page.getByRole('alertdialog')
+        await dialog.getByRole('button', { name: t('tl.confirm_delete') }).click()
+        await dialog.getByRole('status').waitFor({ timeout: 3000 })
+        expect(await dialog.locator('div, p, button').evaluateAll(elements => elements.every(el =>
+          el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth + 1))).toBe(true)
+        await dialog.getByRole('button', { name: t('tl.stop_delete') }).click()
+        await dialog.getByRole('button', { name: t('tl.retry_delete') }).waitFor()
+        await dialog.getByRole('button', { name: t('common.cancel') }).click()
+      }
+      await page.evaluate(() => { delete document.documentElement.dataset.themeFamily })
       if (group != null) {
         expect(await archive.count()).toBe(0)
       } else {
