@@ -24,6 +24,8 @@ def _as_utc_datetime(value):
 
 _PROOF=object()
 _SCOPE='odin.private.audit_actor_scope'
+FENCE_LOCK_WAIT_MS = 250
+FENCE_TOTAL_WAIT_MS = 500
 RELATIONS=tuple(sorted(('api_tokens','education_cost_center_grants','education_cost_centers',
  'education_submissions','education_upload_operations','jobs','models','print_files','printers',
  'controlled_files','controlled_jobs',
@@ -142,14 +144,38 @@ def fence_authorization(db,*,preparation=False,retirement_proofs=False):
         if getattr(c.connection.driver_connection,'in_transaction',False):_refuse('unknown_authority')
         c.exec_driver_sql('BEGIN IMMEDIATE')
     elif c.dialect.name=='postgresql':
-        if c.get_isolation_level()!='READ COMMITTED' or c.execute(text('SELECT current_schema()')).scalar_one()!='public':_refuse('unknown_authority')
+        if c.get_isolation_level()!='READ COMMITTED':_refuse('unknown_authority')
+        schema, previous, deadlock_ms = c.execute(text(
+            "SELECT current_schema(), current_setting('lock_timeout'), setting::int "
+            "FROM pg_catalog.pg_settings WHERE name='deadlock_timeout'"
+        )).one()
+        if schema!='public':_refuse('unknown_authority')
+        per_lock = min(FENCE_LOCK_WAIT_MS, deadlock_ms // 2)
+        remaining_ns = FENCE_TOTAL_WAIT_MS * 1_000_000
+        applied = None
         before=_retirement_catalog(c) if retirement_proofs else None
         extra=set(RETIREMENT_PROOF_RELATIONS) if retirement_proofs else set()
         for relation in sorted(set(RELATIONS)|extra|({"audit_logs"} if preparation else set())):
             if relation not in extra:
                 oid,qualified=c.execute(text('SELECT to_regclass(:r)::oid,to_regclass(:q)::oid'),{'r':relation,'q':'public.'+relation}).one()
-                if oid is None or oid!=qualified or c.execute(text('SELECT relkind,relpersistence FROM pg_class WHERE oid=:id'),{'id':oid}).one()!=('r','p'):_refuse('unknown_authority')
-            c.execute(text('LOCK TABLE public.'+relation+' IN SHARE MODE NOWAIT'))  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- relation comes from the RELATIONS constant set
+                if oid is None or oid!=qualified:_refuse('unknown_authority')
+            wait_ms = max(1, min(per_lock, remaining_ns // 1_000_000))
+            bound = f'{wait_ms}ms'
+            if relation not in extra:
+                row = c.execute(text(
+                    "SELECT relkind, relpersistence, set_config('lock_timeout', :bound, true) "
+                    "FROM pg_class WHERE oid=:id"
+                ), {'id': oid, 'bound': bound}).one()
+                if row[:2]!=('r','p'):_refuse('unknown_authority')
+            elif applied != bound:
+                # Proof tables share a catalog read. Reuse the local setting until it changes.
+                c.execute(text("SELECT set_config('lock_timeout', :bound, true)"), {'bound': bound})
+            applied = bound
+            # Charge lock calls, excluding catalog work, against the shared wait budget.
+            started = time.monotonic_ns()
+            c.execute(text('LOCK TABLE public.'+relation+' IN SHARE MODE'))  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- relation comes from the RELATIONS constant set
+            remaining_ns -= time.monotonic_ns() - started
+        c.execute(text("SELECT set_config('lock_timeout', :bound, true)"), {'bound': previous})
         if retirement_proofs and _retirement_catalog(c)!=before:_refuse('unknown_authority')
     else:_refuse('unknown_authority')
 

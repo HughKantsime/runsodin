@@ -4,6 +4,10 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- PostgreSQL: playing, downloading, editing or deleting a timelapse no longer fails just because the farm is writing to the database at that moment. O.D.I.N. now waits up to half a second for the tables it needs. If they stay busy longer, the answer is 'busy, try again' (503) instead of a server error.
+
 ## [2.14.0] - 2026-12-28
 
 
