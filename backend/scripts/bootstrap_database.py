@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import os
 import sys
+import warnings
 from pathlib import Path
 from time import sleep
 
 from sqlalchemy.engine import Engine, make_url
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, SAWarning
 
 from core.database_config import create_database_engine, database_identity
 from core.db_integrity import DAMAGED, boot_refusal, check_database
@@ -20,6 +21,10 @@ from core.filament_evidence_backfill import FilamentEvidenceBackfillError
 
 RETRY_DELAYS = (2, 4, 6, 8)
 MAX_ATTEMPTS = len(RETRY_DELAYS) + 1
+
+# Migration 121 owns an index on an expression. SQLAlchemy cannot reflect one on SQLite and says so at
+# every start; the migrations check that index by its own SQL.
+warnings.filterwarnings("ignore", "Skipped unsupported reflection of expression-based index", SAWarning)
 
 
 def _lock_unavailable(error: BaseException | None) -> bool:

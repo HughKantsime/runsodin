@@ -113,11 +113,11 @@ def dispatch_prepared(job,creds,source_path,remote_filename,payload_sha256,educa
 
 
 def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,education_decision,target_handle):
+    if deploy_window_refusal(job):
+        return False, 'deploy_window: ' + deploy_freeze.MESSAGE
     plug = creds.get("plug_configuration") or {}
     auto_on = bool(plug.get("plug_type") and plug.get("plug_auto_on"))
     asleep = auto_on and not is_online(creds.get("gcode_state"), creds.get("last_seen"), auto_start_gap.now_utc())
-    if deploy_window_refusal(job):
-        return False, 'deploy_window: ' + deploy_freeze.MESSAGE
     delayed = not_before_refusal(job)
     if delayed:
         return False, delayed.reason

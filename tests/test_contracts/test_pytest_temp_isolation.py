@@ -133,7 +133,8 @@ def test_sessionfinish_crash_retains_base(tmp_path):
     path, output = _run(tmp_path, "crash")
     assert "intentional finish crash" in output
     assert path.parent.is_dir()
-    assert output.splitlines().count(f"Retained pytest temp folder: {path.parent}") == 1
+    # The crash can leave pytest's progress dot without a line end in front of this text.
+    assert output.count(f"Retained pytest temp folder: {path.parent}\n") == 1
 
 
 def test_probe_timeout_allows_a_minute_beyond_the_poll(tmp_path):

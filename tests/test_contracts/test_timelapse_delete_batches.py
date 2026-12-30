@@ -443,7 +443,8 @@ def test_delete_statement_budget(recording):
         event.remove(engine, 'after_cursor_execute', count)
     # Before batching the same 60-frame probe took 34,014 / 78,739
     # statements including retries. PostgreSQL also proves catalog identity.
-    ceiling = 3500 if engine.dialect.name == 'sqlite' else 5000
+    # One step takes 3,347 on SQLite; a machine that needs a second ten-second step adds about 170.
+    ceiling = 4000 if engine.dialect.name == 'sqlite' else 5000
     assert 0 < statements < ceiling
 
 

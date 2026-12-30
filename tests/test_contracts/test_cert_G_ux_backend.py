@@ -322,9 +322,10 @@ def test_each_claimed_log_source_serves_its_file(ux, source):
     assert lines and all(f"{source}-marker" in l for l in lines[:6])
 
 
-def test_backend_exposes_eleven_log_sources(ux):
-    """Backend accepts ten claimed sources plus 'reports' (report_runner.log)."""
-    assert ux["logs"]["source_ids"] == sorted(CLAIMED_SOURCES + ["reports"])
+def test_backend_exposes_every_supervised_log_source(ux):
+    """The ten claimed sources, 'reports' (report_runner.log) and the programs added since."""
+    later = ["reports", "db_guardian", "octoprint", "ultimaker", "raise3d", "elegoo_cc2"]
+    assert ux["logs"]["source_ids"] == sorted(CLAIMED_SOURCES + later)
 
 
 @pytest.mark.parametrize("level", ["ERROR", "WARNING", "INFO", "DEBUG"])

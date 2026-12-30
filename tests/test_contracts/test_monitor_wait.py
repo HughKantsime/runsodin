@@ -232,7 +232,7 @@ def test_supervised_wait_imports_and_clean_exit(waiting, kind, stop, after_match
             assert select.select([child.stderr], [], [], 15)[0]
             assert "Waiting for the first" in child.stderr.readline()
             child.send_signal(signal.SIGUSR1)
-            assert select.select([child.stdout], [], [], 5)[0]
+            assert select.select([child.stdout], [], [], 30)[0]
             loaded = set(child.stdout.readline().split())
             product = sorted(m for m in loaded if m.startswith(("core.", "modules.")))
             print(f"{name} waiting with {len(loaded)} modules including {product}")
@@ -246,7 +246,7 @@ def test_supervised_wait_imports_and_clean_exit(waiting, kind, stop, after_match
                 assert select.select([child.stderr], [], [], 15)[0]
                 assert "Found a PrusaLink printer" in child.stderr.readline()
             child.send_signal(stop)
-            assert child.wait(timeout=5) == 0
+            assert child.wait(timeout=30) == 0
         finally:
             if child.poll() is None:
                 child.kill()

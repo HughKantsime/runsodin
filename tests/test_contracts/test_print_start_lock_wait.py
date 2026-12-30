@@ -128,13 +128,23 @@ def held(engine, table, seconds=None):
         else:
             write(writer, table)
         timer = Timer(seconds, writer.rollback) if seconds else None
+
+        def release_later(conn, cursor, sql, params, context, many):
+            # Count from the first wait, not from the set-up: a slow machine may need the whole time before it.
+            if timer.ident is None and (sql.startswith('LOCK TABLE') or 'FOR UPDATE' in sql):
+                timer.start()
+
         if timer:
-            timer.start()
+            event.listen(engine, 'before_cursor_execute', release_later)
         try:
             yield
         finally:
             if timer:
-                timer.join()
+                event.remove(engine, 'before_cursor_execute', release_later)
+                if timer.ident is None:
+                    writer.rollback()
+                else:
+                    timer.join()
 
 
 @postgres
