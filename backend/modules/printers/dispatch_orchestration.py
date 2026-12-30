@@ -5,7 +5,7 @@ import time
 import zipfile
 from core import auto_start_gap, deploy_freeze, dispatch_claims
 from core.printer_presence import is_online
-from modules.printers.plug_wake import WAKING, record_failure
+from modules.printers.plug_wake import WAKING, Waking, record_failure
 from core.dispatch_identity import build_identity,ownership_refusal
 from core.dispatch_target_lock import acquire_target_lock
 from core.dispatch_target_guard import target_blocker
@@ -266,7 +266,7 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
                         if (asleep and power.required and
                                 reason in ('unreachable', 'no_reply_before_deadline', 'read_error:TimeoutError',
                                            'read_error:ConnectionError', 'read_error:ConnectionRefusedError')):
-                            result = (False, WAKING)
+                            result = (False, Waking(power.identity) if source else WAKING)
                         else:
                             if reason == 'unreachable':
                                 reason = 'not_ready_or_unreachable'

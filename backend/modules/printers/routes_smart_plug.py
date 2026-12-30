@@ -180,7 +180,7 @@ async def update_plug_config(printer_id: int, request: Request, current_user: di
     entity = data.get("entity_id", cur_entity)
     db.execute(text("""
         UPDATE printers SET
-            plug_wake_failed_at = CASE WHEN :changed THEN NULL ELSE plug_wake_failed_at END,
+            plug_wake_failed_at = NULL,
             plug_power_state = CASE WHEN :changed THEN NULL ELSE plug_power_state END,
             plug_type = :plug_type,
             plug_host = :plug_host,

@@ -155,3 +155,26 @@ def test_socket_readers_identify_transport_errors(monkeypatch, protocol, expecte
         creds = {"ip": "printer.test", "serial": "synthetic", "access_code": ""}
     assert acquisition._read_idle(reader, creds, time.monotonic() + 30) == expected
     assert connect.call_count == 1
+
+
+@pytest.mark.parametrize("mode,expected", [
+    ("closed", "unreachable"), ("close_frame", "unreachable"), ("busy", "not_ready_or_unreachable"),
+])
+def test_sdcp_close_before_status(monkeypatch, mode, expected):
+    from unittest.mock import Mock
+    import websocket
+    from modules.printers.dispatch_readiness import fresh_sdcp_status_is_idle
+
+    monkeypatch.setattr("core.webhook_utils.device_connect_ip", lambda host, port: "127.0.0.1")
+    conn = Mock()
+    monkeypatch.setattr(websocket, "create_connection", Mock(return_value=conn))
+    if mode == "closed":
+        conn.recv.side_effect = websocket.WebSocketConnectionClosedException()
+    elif mode == "close_frame":
+        conn.recv.return_value = ""
+    else:
+        conn.recv.return_value = ('{"Topic":"sdcp/status/board","MainboardID":"board",'
+                                  '"Status":{"CurrentStatus":[1],"PrintInfo":{"Status":1}}}')
+    creds = {"ip": "printer.test", "api_key": "board"}
+    assert acquisition._read_idle(fresh_sdcp_status_is_idle, creds, time.monotonic() + 30) == expected
+    conn.recv.assert_called_once()

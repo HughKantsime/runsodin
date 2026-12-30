@@ -13,6 +13,15 @@ WAKE_BUDGET_SECONDS = 600
 log = logging.getLogger("odin.dispatch")
 
 
+class Waking(str):
+    """Automatic dispatch carries only the public fields of the plug that accepted ON."""
+
+    def __new__(cls, identity):
+        message = super().__new__(cls, WAKING)
+        message.plug = dict(zip(("plug_type", "plug_host", "plug_entity_id"), identity[:3]))
+        return message
+
+
 def record_failure(printer_id, job_id, kind, *, actor=None, plug=None):
     """Best effort, outside the dispatch claim. Keep the fact and its audit atomic."""
     from core.audit import log_audit

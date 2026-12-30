@@ -7,6 +7,7 @@ from sqlalchemy import Text, cast, select, text
 from core import auto_start_gap
 from core.auto_start_gap import (MARKER_PREFIX, config, gap_seconds, mark_deferred,
                                  marker_key as deferred_key, retry_at)
+from core.monitor_observations import IDLE_STATES
 from core.scheduler_settings import auto_dispatch_enabled
 from core.printer_presence import heartbeat_time, is_online
 from modules.printers.plug_wake import WAKE_BUDGET_SECONDS, record_failure
@@ -14,19 +15,23 @@ from modules.printers.plug_wake import WAKE_BUDGET_SECONDS, record_failure
 log = logging.getLogger("odin.dispatch")
 
 
-def save_marker(printer_id, *, after_plate_clear=False, idle_start=False, waking_job=None):
+def save_marker(printer_id, *, after_plate_clear=False, idle_start=False, waking_job=None, waking_plug=None):
     from core.db import engine
     try:
         with engine.begin() as conn:
-            since = None
+            wake = {}
             if waking_job is not None:
                 previous = conn.scalar(select(config.c.value).where(config.c.key == deferred_key(printer_id)))
                 if isinstance(previous, dict):
-                    since = previous.get("waking_since")
+                    # A booking deferred during this attempt must retain its stricter replay checks.
+                    if "idle_start" in previous:
+                        wake["idle_start"] = previous["idle_start"]
+                    wake["waking_since"] = previous.get("waking_since")
                     after_plate_clear = after_plate_clear or previous.get("after_plate_clear") is True
-                since = since or auto_start_gap.now_utc().isoformat()
+                wake["waking_since"] = wake.get("waking_since") or auto_start_gap.now_utc().isoformat()
+                wake["waking_plug"] = waking_plug
             mark_deferred(conn, printer_id, waking_job, after_plate_clear=after_plate_clear,
-                          idle_start=idle_start, waking_since=since)
+                          idle_start=idle_start, wake=wake)
     except Exception as exc:
         log.warning("Could not save quiet-hours retry marker for printer %s (%s)", printer_id, type(exc).__name__)
 
@@ -62,7 +67,18 @@ def dispatch_after_idle(printer_id, *, after_plate_clear=False, replay=False, qu
                 row = conn.execute(text("SELECT gcode_state, last_seen FROM printers WHERE id=:id"),
                                    {"id": printer_id}).first()
                 now = auto_start_gap.now_utc()
-                if row and not is_online(row.gcode_state, row.last_seen, now):
+                online = row and is_online(row.gcode_state, row.last_seen, now)
+                if online and row.gcode_state in IDLE_STATES:
+                    # Finish the wake before quiet hours or the stagger clock can defer this start.
+                    saved.pop("waking_since")
+                    saved.pop("waking_plug", None)
+                    marker = conn.execute(config.update().where(
+                        config.c.key == key, cast(config.c.value, Text) == marker[0]
+                    ).values(value=saved, updated_at=config.c.updated_at).returning(cast(config.c.value, Text))).first()
+                    conn.commit()
+                    if marker is None:
+                        return
+                elif row:
                     if (now - since).total_seconds() < WAKE_BUDGET_SECONDS:
                         return
                     expired = True
@@ -84,8 +100,8 @@ def dispatch_after_idle(printer_id, *, after_plate_clear=False, replay=False, qu
     if replay and marker is None:
         return
     if expired:
-        if _delete_marker(key, marker[0]):
-            record_failure(printer_id, saved.get("job_id"), "printer_silent")
+        if _delete_marker(key, marker[0]) and not online and saved.get("waking_plug"):
+            record_failure(printer_id, saved.get("job_id"), "printer_silent", plug=saved["waking_plug"])
             log.warning("Printer %s did not come online within %s seconds of plug wake", printer_id, WAKE_BUDGET_SECONDS)
         return
     if refused:
@@ -99,12 +115,6 @@ def dispatch_after_idle(printer_id, *, after_plate_clear=False, replay=False, qu
         outcome = attempt_dispatch(printer_id)
     if outcome is not False and marker and (idle_start or auto_dispatch_enabled()):
         _delete_marker(key, marker[0])
-    elif outcome is False and marker and "waking_since" in saved:
-        # A second wake or a newer deferral has a new revision. Only clear an unchanged marker.
-        saved.pop("waking_since")
-        with engine.begin() as conn:
-            conn.execute(config.update().where(config.c.key == key, cast(config.c.value, Text) == marker[0])
-                         .values(value=saved, updated_at=config.c.updated_at))
 
 
 def retry_quiet_dispatches():

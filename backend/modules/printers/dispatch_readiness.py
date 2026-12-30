@@ -183,6 +183,8 @@ def fresh_sdcp_status_is_idle(creds: dict, deadline: float) -> bool:
                 return no_answer()
             conn.settimeout(remaining)
             message = conn.recv()
+            if message == "":  # websocket-client returns an empty string for a close frame.
+                return no_answer()
             if len(message) > _MAX_STATUS_BYTES:
                 return False
             frame = json.loads(message)
@@ -204,7 +206,7 @@ def fresh_sdcp_status_is_idle(creds: dict, deadline: float) -> bool:
             # Monitoring defaults are not affirmative evidence that a printer is idle.
             return (time.monotonic() < deadline and type(current) is int and current == 0
                     and type(print_state) is int and print_state == 0)
-    except websocket.WebSocketTimeoutException:
+    except (websocket.WebSocketTimeoutException, websocket.WebSocketConnectionClosedException):
         return no_answer()
     except OSError as exc:
         return no_answer(exc)

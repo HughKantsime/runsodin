@@ -1,7 +1,7 @@
 """Wake a sleeping printer through the real dispatch gates, with device boundaries replaced."""
 import asyncio
 from datetime import timedelta
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -283,6 +283,100 @@ def test_online_deferral_drops_wake(wake, clock, monkeypatch):
     monkeypatch.setattr(dispatch, "attempt_dispatch", lambda pid: False)
     quiet_dispatch.retry_quiet_dispatches()
     assert "waking_since" not in marker(wake.engine)
+
+
+def test_wake_keeps_newer_idle_start_checks(wake, clock, monkeypatch):
+    ready = dispatch_acquisition.bounded_status_is_idle
+
+    def defer_during_read(*args):
+        quiet_dispatch.save_marker(59, after_plate_clear=True, idle_start=True)
+        return ready(*args)
+
+    monkeypatch.setattr(dispatch_acquisition, "bounded_status_is_idle", defer_during_read)
+    quiet_dispatch.dispatch_after_idle(59)
+    saved = marker(wake.engine)
+    assert saved["waking_since"] and saved["idle_start"] is True
+    seen(wake.engine, clock[0])
+    refusal = Mock(return_value="no_current_confirmation")
+    monkeypatch.setattr("modules.printers.idle_start.refusal", refusal)
+    quiet_dispatch.retry_quiet_dispatches()
+    refusal.assert_called_once()
+    assert marker(wake.engine) is None and wake.calls == ["power", "ready"]
+
+
+def assert_no_failure(engine):
+    with engine.connect() as db:
+        assert db.scalar(select(Printer.plug_wake_failed_at).where(Printer.id == 59)) is None
+        assert not db.scalar(select(AuditLog.id).where(AuditLog.action == "printer.plug_wake_failed"))
+
+
+@pytest.mark.parametrize("seconds", [60, 601])
+def test_online_homing_during_wake(wake, clock, monkeypatch, seconds):
+    quiet_dispatch.dispatch_after_idle(59)
+    saved = marker(wake.engine)
+    clock[0] += timedelta(seconds=seconds)
+    with wake.engine.begin() as db:
+        db.execute(text("UPDATE printers SET gcode_state='HOMING', last_seen=:now WHERE id=59"), {"now": clock[0]})
+    attempt = Mock()
+    monkeypatch.setattr(dispatch, "attempt_dispatch", attempt)
+    quiet_dispatch.retry_quiet_dispatches()
+    attempt.assert_not_called()
+    assert marker(wake.engine) == (saved if seconds == 60 else None)
+    assert_no_failure(wake.engine)
+
+
+@pytest.mark.parametrize("change", ["host", "remove"])
+def test_expiry_ignores_changed_plug(wake, clock, monkeypatch, change):
+    ready = dispatch_acquisition.bounded_status_is_idle
+
+    def change_during_read(*args):
+        with wake.engine.begin() as db:
+            if change == "host":
+                db.execute(text("UPDATE printers SET plug_host='replacement.test' WHERE id=59"))
+            else:
+                db.execute(text("UPDATE printers SET plug_type=NULL, plug_host=NULL WHERE id=59"))
+        return ready(*args)
+
+    monkeypatch.setattr(dispatch_acquisition, "bounded_status_is_idle", change_during_read)
+    quiet_dispatch.dispatch_after_idle(59)
+    saved = marker(wake.engine)
+    assert saved["waking_since"]
+    clock[0] += timedelta(seconds=601)
+    quiet_dispatch.retry_quiet_dispatches()
+    assert marker(wake.engine) is None
+    assert_no_failure(wake.engine)
+    assert saved["waking_plug"] == {"plug_type": "tasmota", "plug_host": "plug.test", "plug_entity_id": None}
+
+
+@pytest.mark.parametrize("gate", ["quiet", "gap"])
+def test_idle_ends_wake_before_deferred_start(wake, clock, monkeypatch, gate):
+    if gate == "gap":
+        configure(wake.engine, 120)
+    quiet_dispatch.dispatch_after_idle(59)
+    monkeypatch.setattr("core.scheduler_settings.is_in_quiet_hours", lambda *args: gate == "quiet")
+    seen(wake.engine, clock[0])
+    quiet_dispatch.retry_quiet_dispatches()
+    saved = marker(wake.engine)
+    assert "waking_since" not in saved and "waking_plug" not in saved
+    clock[0] += timedelta(seconds=601)
+    monkeypatch.setattr("core.scheduler_settings.is_in_quiet_hours", lambda *args: True)
+    quiet_dispatch.retry_quiet_dispatches()
+    assert marker(wake.engine) == saved and wake.calls == ["power", "ready"]
+    assert_no_failure(wake.engine)
+
+
+def test_token_only_save_clears_failure_and_keeps_power_state(wake, review_db, monkeypatch):
+    from modules.printers import routes_smart_plug as routes
+    monkeypatch.setattr(routes.mqtt_energy, "settings_changed", lambda: None)
+    wake.confirmed = False
+    assert dispatch.dispatch_job(59, 53) == (False, UNCONFIRMED)
+    assert review_db.get(Printer, 59).plug_wake_failed_at is not None
+    review_db.execute(text("UPDATE printers SET plug_power_state=TRUE WHERE id=59"))
+    request = SimpleNamespace(json=AsyncMock(return_value={"auth_token": "fixture"}))
+    asyncio.run(routes.update_plug_config(59, request, {"id": 3, "role": "admin", "group_id": 1}, review_db))
+    review_db.expire_all()
+    printer = review_db.get(Printer, 59)
+    assert printer.plug_wake_failed_at is None and printer.plug_power_state is True
 
 
 def test_request_actor_on_manual_failure(wake, review_db):
