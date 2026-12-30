@@ -380,6 +380,10 @@ CLASSIFICATIONS: dict[str, tuple[str, str]] = {
         "dialect-neutral",
         "qmark_runner binds named parameters as qmarks for the dialect-aware shared DBAPI adapter",
     ),
+    "backend/core/pending_print_ends.py": (
+        "dialect-neutral",
+        "The status check binds qmark parameters through the monitor DBAPI adapter. sqlite3 only identifies operational errors.",
+    ),
     "backend/modules/notifications/job_events.py": (
         "dialect-neutral",
         "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",

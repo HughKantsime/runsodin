@@ -7,6 +7,7 @@ Job lifecycle and telemetry parsing helpers are in mqtt_job_lifecycle.py
 and mqtt_telemetry.py respectively.
 """
 
+from core import pending_print_ends
 from core.ports import CONTAINER_API_PORT
 from core.base import AlertType, AlertSeverity
 
@@ -356,6 +357,8 @@ class PrinterMonitor:
 
     def _reconcile_running_rows(self):
         """Caller holds self._lock (not reentrant; the status callback holds it too)."""
+        if pending_print_ends.pending(self.printer_id):
+            return
         # No report yet says nothing about the printer, and a retained one can predate this
         # print, so neither proves an end: every row stays until a live report arrives.
         state = self._state.get('gcode_state')
@@ -380,10 +383,16 @@ class PrinterMonitor:
             log.error(f"[{self.name}] Recovered print end failed: {e}")
             self._current_job_id = None
             self._linked_job_id = None
-        # record_job_ended swallows a failed write, and nothing else would try it again
-        # on this connection: the row, job and claim would stay stuck until a reconnect.
-        if self._row_still_running(identifier):
-            self._retry_recovery_later()
+            if self._row_still_running(identifier):
+                self._retry_recovery_later()
+                return
+        # A recorded observation owns the result even if the next packet is IDLE.
+        # A policy refusal, on the other hand, may intentionally leave a row open.
+        delay = pending_print_ends.retry_delay(self.printer_id)
+        if delay is not None:
+            self._recovery_pending = True
+            self._recovery_failures += 1
+            self._recovery_retry_at = time.time() + delay
         else:
             self._recovery_failures = 0
 
@@ -723,7 +732,8 @@ class PrinterMonitor:
         from core.job_timeline import for_printer
         if not getattr(self, '_restart_blocks_rows', False):
             # Entering RUNNING or PAUSE without a tracked job = new job
-            if new_state in ('RUNNING', 'PAUSE') and not self._current_job_id:
+            if new_state in ('RUNNING', 'PAUSE') and (
+                    not self._current_job_id or pending_print_ends.pending(self.printer_id)):
                 if old_state in (None, 'IDLE', 'FINISH', 'FAILED', 'PREPARE', 'PAUSE'):
                     self._job_started(witnessed=old_state not in (None, 'PAUSE') and self._start_witnessed)
 
@@ -751,6 +761,8 @@ class PrinterMonitor:
         if new_state == 'IDLE' and old_state in ('FINISH', 'FAILED'):
             Thread(target=self._try_dispatch, daemon=True).start()
 
+        if pending_print_ends.pending(self.printer_id):
+            return
         if new_state == 'PAUSE' and old_state != 'PAUSE':
             from modules.notifications.event_dispatcher import parse_hms_errors
             prefix = prefix_from_serial(getattr(self, 'serial', ''))
@@ -791,6 +803,8 @@ class PrinterMonitor:
 
     def _job_started(self, *, witnessed=False):
         """Thin wrapper: delegate to mqtt_job_lifecycle.record_job_started()."""
+        if not pending_print_ends.retry(self.printer_id, starting=True):
+            return False
         # Guard: already tracking a job — skip duplicate start
         if self._current_job_id:
             log.debug(f"[{self.name}] _job_started called but already tracking job {self._current_job_id}")
@@ -898,6 +912,8 @@ class PrinterMonitor:
 
     def _update_progress(self):
         """Update progress data for current job."""
+        if pending_print_ends.pending(self.printer_id):
+            return
         progress = self._state.get('mc_percent')
         remaining = self._state.get('mc_remaining_time')
         current_layer = self._state.get('layer_num')
@@ -934,28 +950,32 @@ class PrinterMonitor:
             log.warning(f"[{self.name}] Job ended but no current job tracked")
             return
 
-        final_linked_id = record_job_ended(
-            printer_id=self.printer_id,
-            printer_name=self.name,
-            current_job_id=self._current_job_id,
-            linked_job_id=self._linked_job_id,
-            status=status,
-            state=self._state,
-            start_spool_weights=getattr(self, '_start_spool_weights', {}),
-            dispatch_alert_fn=self._dispatch_alert,
-            # Whatever a reconciled print did after the last report ODIN saw went unobserved.
-            tray_evidence_incomplete=(self._current_job_id == getattr(self, '_reconciled_row', None)
-                                      or (getattr(self, '_tray_attempt_id', None) == self._current_job_id
-                                          and bool(getattr(self, '_pending_attempt_trays', ())))),
-        )
-        # A rack send's feed check belongs to this job only. Never raises.
+        from copy import deepcopy
         from modules.printers.rack_feed_check import job_ended as rack_feed_job_ended
-        rack_feed_job_ended(self.printer_id, final_linked_id)
+        printer_id, print_id, linked = self.printer_id, self._current_job_id, self._linked_job_id
+        fields = ('subtask_name', 'mc_percent', 'print_error', '_ams_remain', '_ams_identity')
+        state = deepcopy({key: self._state[key] for key in fields if key in self._state})
+        weights = deepcopy(getattr(self, '_start_spool_weights', {}))
+        incomplete = (print_id == getattr(self, '_reconciled_row', None)
+                      or (getattr(self, '_tray_attempt_id', None) == print_id
+                          and bool(getattr(self, '_pending_attempt_trays', ()))))
+
+        def write(observed_end):
+            final_linked_id = record_job_ended(
+                printer_id=printer_id, printer_name=self.name, current_job_id=print_id,
+                linked_job_id=linked, status=status, state=state, start_spool_weights=weights,
+                dispatch_alert_fn=self._dispatch_alert, tray_evidence_incomplete=incomplete,
+                observed_end=observed_end)
+            rack_feed_job_ended(printer_id, final_linked_id)
+
         self._current_job_id = None
         self._linked_job_id = None
+        pending_print_ends.observe(printer_id, print_id, write, lambda: get_db())
 
     def _try_dispatch(self):
         """Background thread: attempt to dispatch the next queued job after printer goes idle."""
+        if pending_print_ends.defer_dispatch(self.printer_id, self._try_dispatch):
+            return
         try:
             # Brief settle delay so the printer is fully in IDLE before we upload
             time.sleep(5)

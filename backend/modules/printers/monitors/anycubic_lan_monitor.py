@@ -209,6 +209,8 @@ def main():
         monitor_loop(engine, _inventory, AnycubicLANMonitorThread, 'Anycubic', shutdown, log)
     else:
         _legacy_loop(shutdown)
+    from core import pending_print_ends
+    pending_print_ends.flush()
 
 
 if __name__ == '__main__':

@@ -393,10 +393,14 @@ def run_legacy(load_inventory, factory, label, stop_event, log=None):
 
 def run_monitor_process(engine, load_inventory, factory, label, stop_event, log=None, *, authority_ready=False):
     """Run the supervised monitor with or without license retirement."""
+    from core import pending_print_ends
     from core.monitor_bootstrap import bootstrap_monitor_authority
-    if license_lock.enabled():
-        bootstrap_monitor_authority()
-        return monitor_loop(engine, load_inventory, factory, label, stop_event, log)
-    if not authority_ready:  # Moonraker already bootstrapped before starting its deadline worker.
-        bootstrap_monitor_authority()
-    return run_legacy(load_inventory, factory, label, stop_event, log)
+    try:
+        if license_lock.enabled():
+            bootstrap_monitor_authority()
+            return monitor_loop(engine, load_inventory, factory, label, stop_event, log)
+        if not authority_ready:  # Moonraker already bootstrapped before starting its deadline worker.
+            bootstrap_monitor_authority()
+        return run_legacy(load_inventory, factory, label, stop_event, log)
+    finally:
+        pending_print_ends.flush()

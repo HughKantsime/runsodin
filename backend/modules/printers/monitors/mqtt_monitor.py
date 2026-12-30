@@ -498,6 +498,8 @@ class MQTTMonitorDaemon:
             server.close()
         for monitor in self.monitors.values():
             monitor.disconnect()
+        from core import pending_print_ends
+        pending_print_ends.flush()
         log.info("All monitors stopped")
 
 

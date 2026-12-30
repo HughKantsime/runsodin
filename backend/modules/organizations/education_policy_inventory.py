@@ -44,6 +44,7 @@ def _entry(
 
 
 POLICY_INVENTORY = (
+    _entry("core.pending_print_ends", "_running", "printer/print", "check for an uncommitted end", "trusted monitor", ("original terminal handler",), "test_print_end_survives_stall.py", "excluded_internal"),
     _entry("reporting.failure_analytics", "build_failure_analytics", "job/printer/model", "read", "analytics route caller; existing job visibility and tenant predicates", ("failure analytics",), "test_analytics_reporting_behavior.py", "guarded"),
     _entry('core.budgets', 'budget_state/admit_budget', 'job', 'aggregate', 'billed organisation or unscoped jobs only', (), 'test_budgets.py', 'guarded'),
     _entry('core.observed_jobs', 'link_ended_print', 'job/print/printer', 'create/link', 'monitor terminal transaction; reserved Education filenames excluded; existing linked jobs untouched', ('job history', 'analytics', 'timeline'), 'test_moonraker_unlinked_job_row.py', 'guarded'),
@@ -377,6 +378,7 @@ _EXPLICIT_SURFACE_PATHS = (
     "modules/jobs/scoped_cancel.py",
     "core/budgets.py",
     "core/observed_jobs.py",
+    "core/pending_print_ends.py",
     "core/attempt_start_observation.py",
     "modules/notifications/job_faults.py",
     "modules/notifications/job_events.py",

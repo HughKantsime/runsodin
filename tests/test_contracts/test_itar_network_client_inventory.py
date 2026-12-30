@@ -293,6 +293,8 @@ LOCAL_FILES = {
         "the engine is built, and its server checked under ITAR mode, in core.database_config",
     "core/dispatch_target_lock.py":
         "no connection of its own: reads psycopg's TransactionStatus of a connection SQLAlchemy already opened",
+    "core/pending_print_ends.py":
+        "no connection of its own: checks psycopg exception classes to decide whether to retry a print end",
     "core/timelapse_derivative_worker.py":
         "no connection: ffmpeg and ffprobe are given only /proc/self/fd/<n> files and pipes, never a URL",
     "core/timelapse_media_worker.py":
@@ -399,7 +401,7 @@ def test_the_local_files_with_a_fixed_address_still_have_only_that_address():
     assert recovery.count('http.client.HTTPConnection("127.0.0.1", port, timeout=2)') == 1
     export = (BACKEND / "modules/system/backup_api_export.py").read_text(encoding="utf-8")
     assert "--dbname" not in export and "'-d'" not in export and export.count("subprocess.run(") == 1
-    for name in ("core/account_lifetime_schema.py", "core/dispatch_target_lock.py"):
+    for name in ("core/account_lifetime_schema.py", "core/dispatch_target_lock.py", "core/pending_print_ends.py"):
         assert not {use for use in _uses((BACKEND / name).read_text(encoding="utf-8"), "psycopg")
                     if use.split(".")[1] in ("connect", "AsyncConnection", "ConnectionPool")}, name
     mdns = (BACKEND / "modules/printers/mdns_discovery.py").read_text(encoding="utf-8")

@@ -20,7 +20,7 @@ from modules.archives.services import capture_attempt_spools
 from core.db_compat import sql
 from core.event_bus import get_event_bus
 from core.interfaces.event_bus import Event
-from core import events as ev
+from core import events as ev, pending_print_ends
 from modules.notifications.printer_health import increment_care_counters
 from modules.notifications.alert_dispatch import dispatch_alert, _start_bed_cooled_monitor, cancel_bed_cooled_monitor
 from modules.notifications.error_handling import record_error
@@ -73,6 +73,8 @@ def job_started(
     running row continuing through a restart. Without them, or with no real name or
     job id to compare, the start neither resumes nor closes anything.
     """
+    if not pending_print_ends.retry(printer_id, starting=True):
+        return None
     try:
         from core.attempt_start_observation import observe_start
         from core.attempt_start_transaction import retry_start_transaction
@@ -136,6 +138,7 @@ def job_completed(
     success: bool = True,
     duration_seconds: float = None,
     fail_reason: str = None,
+    *, observed_end=None, filament_used_g=None,
 ):
     """
     Called when a print job finishes on any printer.
@@ -146,6 +149,7 @@ def job_completed(
     committed_completion = False
     completion_job_id = None
     completion_metadata = None
+    ended_at = observed_end.strftime('%Y-%m-%d %H:%M:%S') if observed_end else None
 
     try:
         with get_db() as conn:
@@ -158,6 +162,7 @@ def job_completed(
                     print_job_id=print_job_id,
                     printer_id=printer_id,
                     terminal_status=status,
+                    ended_at=ended_at,
                     duration_seconds=duration_seconds,
                     error_code=fail_reason,
                 )
@@ -184,8 +189,9 @@ def job_completed(
             from modules.jobs.services import adopt_at_end, completion_session, deduct_manual_print_end
             audit_rows = None
             # SQLite stores whole seconds. Keep the precise boundary for telemetry only.
-            observed_end = time.time()
-            ended_at = cur.execute('SELECT ' + sql.now()).fetchone()[0]
+            observed_seconds = observed_end.timestamp() if observed_end else time.time()
+            if ended_at is None:
+                ended_at = cur.execute('SELECT ' + sql.now()).fetchone()[0]
             adopted_job_id = adopt_at_end(conn, printer_id, print_job_id, ended_at)
             linked_id, production_orders = prepare_print_job_write(conn, print_job_id)
             current = cur.execute(
@@ -194,8 +200,9 @@ def job_completed(
             if current is None or current[0] != printer_id or current[1] != 'running':
                 return None
 
-            cur.execute("UPDATE print_jobs SET status=?, ended_at=? WHERE id=?",
-                        (status, ended_at, print_job_id))
+            cur.execute("UPDATE print_jobs SET status=?, ended_at=?, "
+                        "filament_used_g=COALESCE(?,filament_used_g) WHERE id=?",
+                        (status, ended_at, filament_used_g, print_job_id))
 
             # Get job details for alert
             cur.execute(
@@ -267,6 +274,8 @@ def job_completed(
             committed_completion = success is True
             completion_job_id = scheduled_job_id if job_applied else None
             completion_metadata = {'job_name': job_name, 'duration_seconds': duration_seconds}
+        if observed_end is not None:
+            _archive_physical_end(printer_id, print_job_id, status)
         # Job-scoped alerts and events name the job only when this end applied to
         # it; otherwise they are printer-scoped, like a printer-only print's.
         alert_job_id = scheduled_job_id if job_applied else None
@@ -328,11 +337,13 @@ def job_completed(
 
         # Start bed-cooled monitoring if enabled and print was successful
         if success:
-            _start_bed_cooled_monitor(printer_id, printer_name, print_job_id, observed_end)
+            _start_bed_cooled_monitor(printer_id, printer_name, print_job_id, observed_seconds)
 
     except ProductionLinkageChanged:
         raise
     except Exception:
+        if observed_end is not None:
+            raise
         log.error("Failed to record job completion for printer %s; reconciliation required", printer_id)
     finally:
         from core import db as core_db
@@ -347,28 +358,26 @@ def job_completed(
 
 
 def _archive_physical_end(printer_id, print_job_id, status):
-    """Archive an Education print that physically ended, as the MQTT and Moonraker paths do.
-
-    Generic prints reach the archive through the event bus; Education ends publish
-    no generic fan-out, so they are archived directly (after the commit).
-    """
+    """Standalone monitors have no API archive subscriber. Capture after commit."""
     try:
-        from modules.archives.archive import create_print_archive
+        from modules.archives.services import create_print_archive
         create_print_archive(print_job_id=print_job_id, printer_id=printer_id, success=(status == 'completed'),
                              result_status=status if status == 'cancelled' else None)
     except Exception as failure:
-        log.warning("Failed to archive Education print %s (%s)", print_job_id, type(failure).__name__)
+        log.warning("Failed to archive print %s (%s)", print_job_id, type(failure).__name__)
 
 
 @retry_production_linkage
 def job_cancelled(
     printer_id: int,
     print_job_id: int,
+    *, observed_end=None,
 ):
     """
     Called when a print job is cancelled on any printer.
     Updates print_jobs status and publishes JOB_CANCELLED event.
     """
+    ended_at = observed_end.strftime('%Y-%m-%d %H:%M:%S') if observed_end else None
     try:
         with get_db() as conn:
             cur = conn.cursor()
@@ -380,6 +389,7 @@ def job_cancelled(
                     print_job_id=print_job_id,
                     printer_id=printer_id,
                     terminal_status="cancelled",
+                    ended_at=ended_at,
                 )
                 if education_result.get("education_owned") or education_result.get(
                     "education_reserved"
@@ -395,7 +405,8 @@ def job_cancelled(
                     return education_result
 
             from modules.jobs.services import adopt_at_end
-            ended_at = cur.execute('SELECT ' + sql.now()).fetchone()[0]
+            if ended_at is None:
+                ended_at = cur.execute('SELECT ' + sql.now()).fetchone()[0]
             adopt_at_end(conn, printer_id, print_job_id, ended_at)
             linked_id, production_orders = prepare_print_job_write(conn, print_job_id)
             current = cur.execute(
@@ -441,6 +452,8 @@ def job_cancelled(
             from core.job_timeline import enqueue
             if timeline_item is not None:enqueue(timeline_item)
 
+        if observed_end is not None:
+            _archive_physical_end(printer_id, print_job_id, "cancelled")
         from core.job_terminal_observations import dispatch_terminal_alert
         dispatch_terminal_alert(print_job_id, dispatch_alert, attempt_uid=timeline_item['attempt'] if timeline_item else None, legacy_cancelled=True,
             alert_type=AlertType.PRINT_CANCELLED, severity=AlertSeverity.WARNING,
@@ -465,6 +478,8 @@ def job_cancelled(
     except ProductionLinkageChanged:
         raise
     except Exception:
+        if observed_end is not None:
+            raise
         log.error("Failed to record job cancellation for printer %s; reconciliation required", printer_id)
     finally:
         from core import db as core_db
@@ -547,6 +562,8 @@ def on_print_start(printer_id: int, filename: str, total_layers: int = None,
 def on_print_name_learned(printer_id: int, physical_job_id: Optional[str], filename: str,
                           replace: Optional[str] = None) -> bool:
     """Record a learned name for a running print with an unknown or provisional name."""
+    if pending_print_ends.pending(printer_id):
+        return False
     if not isinstance(filename, str):
         return False
     name = filename.strip()
@@ -613,39 +630,33 @@ def on_print_name_learned(printer_id: int, physical_job_id: Optional[str], filen
         return updated.rowcount == 1
 
 
+def _observe_end(printer_id, filename, status, *, duration=None, grams=None, reason=None):
+    if pending_print_ends.pending(printer_id):
+        return
+    pj_id = _active_print_jobs.pop(printer_id, None) or _resolve_education_print_job(printer_id, filename)
+    if not pj_id:
+        return
+
+    def write(observed_end):
+        if status == 'cancelled':
+            return job_cancelled(printer_id, pj_id, observed_end=observed_end)
+        return job_completed(printer_id, pj_id, success=status == 'completed', duration_seconds=duration,
+                             fail_reason=reason, observed_end=observed_end, filament_used_g=grams)
+
+    pending_print_ends.observe(printer_id, pj_id, write, lambda: get_db())
+
+
 def on_print_complete(printer_id: int, filename: str,
                       duration_seconds: float = None, filament_used_g: float = None):
-    """Called by PrusaLink/Elegoo monitors when a print completes."""
-    pj_id = _active_print_jobs.pop(printer_id, None) or _resolve_education_print_job(printer_id, filename)
-    if pj_id:
-        job_completed(
-            printer_id=printer_id,
-            print_job_id=pj_id,
-            success=True,
-            duration_seconds=duration_seconds,
-        )
+    _observe_end(printer_id, filename, 'completed', duration=duration_seconds, grams=filament_used_g)
 
 
 def on_print_failed(printer_id: int, filename: str, reason: str = None):
-    """Called by PrusaLink/Elegoo monitors when a print fails."""
-    pj_id = _active_print_jobs.pop(printer_id, None) or _resolve_education_print_job(printer_id, filename)
-    if pj_id:
-        job_completed(
-            printer_id=printer_id,
-            print_job_id=pj_id,
-            success=False,
-            fail_reason=reason,
-        )
+    _observe_end(printer_id, filename, 'failed', reason=reason)
 
 
 def on_print_cancelled(printer_id: int, filename: str = None):
-    """Called by PrusaLink/Elegoo monitors when a print is cancelled."""
-    pj_id = _active_print_jobs.pop(printer_id, None) or _resolve_education_print_job(printer_id, filename)
-    if pj_id:
-        job_cancelled(
-            printer_id=printer_id,
-            print_job_id=pj_id,
-        )
+    _observe_end(printer_id, filename, 'cancelled')
 
 
 def _resolve_education_print_job(printer_id: int, filename=None) -> int | None:
@@ -683,6 +694,8 @@ def _resolve_education_print_job(printer_id: int, filename=None) -> int | None:
 
 def on_print_paused(printer_id: int, filename: str = None, reason: str = None):
     """Called by PrusaLink/Elegoo monitors when a print is paused."""
+    if pending_print_ends.pending(printer_id):
+        return
     from core.job_timeline import for_printer
     for_printer(printer_id, "paused", context={"filename": filename, "pause_reason": reason or ""})
     log.info(f"Print paused on printer {printer_id}")
@@ -692,6 +705,8 @@ def on_progress_update(printer_id: int, progress_percent: float,
                        current_layer: int = None, total_layers: int = None,
                        remaining_min: int = None):
     """Called by PrusaLink/Elegoo monitors for progress updates."""
+    if pending_print_ends.pending(printer_id):
+        return
     pj_id = _active_print_jobs.get(printer_id)
     if pj_id:
         update_job_progress(
@@ -704,12 +719,16 @@ def on_progress_update(printer_id: int, progress_percent: float,
 
 
 def on_print_resumed(printer_id: int):
+    if pending_print_ends.pending(printer_id):
+        return
     from core.job_timeline import for_printer
     for_printer(printer_id, 'resumed')
 
 
 def reconcile_unconfirmed_end(printer_id, physical_job_id, *, unknown):
     """Withhold a terminal event if the printer cannot establish this attempt's outcome."""
+    if pending_print_ends.pending(printer_id):
+        return True
     from sqlalchemy import text
     from core.db import live_engine
     from core.restart_questions import ENDED_UNKNOWN, now, reserved_name, save
@@ -745,6 +764,8 @@ def reconcile_unconfirmed_end(printer_id, physical_job_id, *, unknown):
 
 def remember_physical_job_id(printer_id, physical_job_id):
     """A later status delta can supply the id that was absent at print start."""
+    if pending_print_ends.pending(printer_id):
+        return
     from sqlalchemy import text
     from core.db import live_engine
     identifier = _active_print_jobs.get(printer_id)

@@ -143,7 +143,8 @@ def test_database_error_starts_normally_with_one_warning(waiting, caplog, during
         remove_table()
     before = current_handlers()
     wait_for_printer(monitor_printers.PRUSALINK, sleep=lambda _: remove_table())
-    assert [r.levelname for r in caplog.records if r.name == "core.monitor_wait"] == ["WARNING"]
+    # The waiting line is INFO: it is captured only when an earlier test left the root logger at INFO.
+    assert [r.levelname for r in caplog.records if r.name == "core.monitor_wait" and r.levelno > logging.INFO] == ["WARNING"]
     if during_wait:
         assert_clean_exit_handlers()
     else:

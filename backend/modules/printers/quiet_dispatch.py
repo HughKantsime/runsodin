@@ -49,6 +49,10 @@ def _delete_marker(key, observed):
 
 def dispatch_after_idle(printer_id, *, after_plate_clear=False, replay=False, quiet=False):
     """Acknowledge a deferred transition only after the normal dispatch gates return."""
+    from core import pending_print_ends
+    if pending_print_ends.defer_dispatch(printer_id, lambda: dispatch_after_idle(
+            printer_id, after_plate_clear=after_plate_clear, replay=replay, quiet=quiet)):
+        return
     from modules.printers.dispatch import attempt_dispatch
     if not auto_dispatch_enabled() and not replay:
         attempt_dispatch(printer_id)

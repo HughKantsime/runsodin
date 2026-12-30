@@ -441,7 +441,20 @@ def register_subscribers(bus) -> None:
         log.error("Spoolman outbox startup delivery unavailable (%s); rows stay queued", type(exc).__name__)
 
 
-def recover_missing_archives(limit: int = 100, *, after_attempt_id: int = 0):
+def recover_stale_archives():
+    """Give monitors ten minutes to archive, then catch up in bounded pages."""
+    cursor = recovered = 0
+    for _ in range(20):
+        page = recover_missing_archives(after_attempt_id=cursor, min_age_minutes=10)
+        if not page['attempted']:
+            break
+        cursor = page['next_after_id']
+        recovered += page['recovered']
+    if recovered:
+        _deliver_outbox_in_background()
+
+
+def recover_missing_archives(limit: int = 100, *, after_attempt_id: int = 0, min_age_minutes: int = 0):
     """Recover a bounded batch from durable terminal rows, with no provider I/O.
 
     Failed persistence remains in this query for a later recovery attempt.
@@ -450,9 +463,15 @@ def recover_missing_archives(limit: int = 100, *, after_attempt_id: int = 0):
         raise ValueError('Archive recovery limit must be 1 through 100')
     if type(after_attempt_id) is not int or after_attempt_id < 0:
         raise ValueError('Archive recovery cursor must be a nonnegative attempt ID')
+    if type(min_age_minutes) is not int or min_age_minutes < 0:
+        raise ValueError('Archive recovery age must be a nonnegative number of minutes')
+    missing = _MISSING_ARCHIVE
+    if min_age_minutes:
+        ended = 'datetime(pj.ended_at)' if sql.is_sqlite else 'pj.ended_at'
+        missing += f" AND {ended} <= {sql.now_offset(f'-{min_age_minutes} minutes')}"
     with get_db() as conn:
         cur = conn.cursor()
-        cur.execute("SELECT pj.id,pj.printer_id,pj.status" + _MISSING_ARCHIVE +  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- verified safe: concatenates only the module constants _ARCHIVABLE / _MISSING_ARCHIVE (fixed SQL text); every value is bound via ?
+        cur.execute("SELECT pj.id,pj.printer_id,pj.status" + missing +  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- verified safe: fixed SQL with validated integer age via sql.now_offset and bound cursor and limit
                     " AND pj.id>? ORDER BY pj.id LIMIT ?", (*_UNKNOWN_OUTCOMES, after_attempt_id, limit))
         pending = cur.fetchall()
     recovered = 0
@@ -460,6 +479,6 @@ def recover_missing_archives(limit: int = 100, *, after_attempt_id: int = 0):
         if create_print_archive(attempt_id, printer_id, status == 'completed', result_status=status) is not None:
             recovered += 1
     with get_db() as conn:
-        remaining = conn.execute("SELECT COUNT(*)" + _MISSING_ARCHIVE, _UNKNOWN_OUTCOMES).fetchone()[0]  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- verified safe: concatenates only the module constants _ARCHIVABLE / _MISSING_ARCHIVE (fixed SQL text); every value is bound via ?
+        remaining = conn.execute("SELECT COUNT(*)" + missing, _UNKNOWN_OUTCOMES).fetchone()[0]  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- verified safe: fixed SQL with validated integer age via sql.now_offset
     return {'attempted': len(pending), 'recovered': recovered, 'pending_count': remaining,
             'next_after_id': pending[-1][0] if pending else None}

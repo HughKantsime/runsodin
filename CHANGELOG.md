@@ -41,6 +41,8 @@ All notable changes to O.D.I.N. are documented here.
 - PostgreSQL: sending a job or switching a smart plug no longer fails just because another request was using the same table at that moment. O.D.I.N. now waits up to half a second; if the database stays busy, the message says so instead of reporting an unresolved dispatch, and an automatic start is tried again.
 - A long recording that needs more than one step to delete is now deleted step by step without pressing Retry; you can stop and continue later. Other delete problems no longer show only an internal code. Deleting a recording while another was being saved could cause an internal error, so ODIN now waits briefly.
 - Timelapses: deleting a recording is much faster, and the time no longer grows with the square of its length. A long recording can still take several minutes.
+- PrusaLink, OctoPrint, Elegoo, Anycubic LAN, Ultimaker and Raise3D printers: a print now gets its archive, and the filament booked with it, as soon as it finishes, fails or is cancelled. Before, both waited until O.D.I.N. was next restarted.
+- A print that finishes, fails or is cancelled while the database cannot be written, for example on a stalled disk, is now recorded as soon as it can be, with its real end time. Before, ODIN could leave that print shown as printing, without its alert, history or filament use.
 
 ## [2.14.0] - 2026-12-28
 

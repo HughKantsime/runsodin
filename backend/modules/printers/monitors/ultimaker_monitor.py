@@ -176,6 +176,10 @@ class UltimakerMonitorThread(threading.Thread):
     def _process_status_locked(self, status):
         """Process polled status: update DB, detect transitions, push events."""
         import modules.notifications.event_dispatcher as printer_events
+        from core import pending_print_ends
+        starting = status.internal_state in _ACTIVE
+        if not pending_print_ends.retry(self.printer_id, starting=starting) and starting:
+            return
 
         # ----------------------------------------------------------
         # 0. Not a reading: record it, change nothing else
@@ -224,6 +228,9 @@ class UltimakerMonitorThread(threading.Thread):
         if (current_state in _ACTIVE and self._last_state in _ACTIVE and self._job_uuid
                 and status.job_uuid and status.job_uuid != self._job_uuid):
             printer_events.on_print_cancelled(self.printer_id, self._last_filename or "Unknown")
+            if pending_print_ends.pending(self.printer_id):
+                self._last_state = None
+                return
             self._last_state = None
             first_look = False
 

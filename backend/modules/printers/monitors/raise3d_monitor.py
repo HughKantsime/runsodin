@@ -134,6 +134,10 @@ class Raise3DMonitorThread(threading.Thread):
     def _process_status_locked(self, status):
         """Process polled status: update DB, detect transitions, push events."""
         printer_events = monitor_events()
+        from core import pending_print_ends
+        starting = status.internal_state in _ACTIVE
+        if not pending_print_ends.retry(self.printer_id, starting=starting) and starting:
+            return
 
         # ----------------------------------------------------------
         # 0. Not a reading: record it, change nothing else
@@ -164,6 +168,9 @@ class Raise3DMonitorThread(threading.Thread):
         same_job = bool(self._job_id and uid == self._job_id)
         if state in _ACTIVE and previous in _ACTIVE and uid and self._job_id and not same_job:
             printer_events.on_print_cancelled(self.printer_id, self._last_filename or "Unknown")
+            if pending_print_ends.pending(self.printer_id):
+                self._last_state = None
+                return
             previous = None
 
         if state != previous:

@@ -828,6 +828,8 @@ def test_print_and_job_store_lifecycle_end(manual, monitor_boundary, monkeypatch
                {'start': began.replace(tzinfo=None), 'p': pid})
     db.commit()
 
+    from core import pending_print_ends
+    freeze_clock(monkeypatch, pending_print_ends, end)
     if protocol == 'bambu':
         freeze_clock(monkeypatch, mqtt_job_lifecycle, end)
         monitor = mqtt_printer.PrinterMonitor(printer_id, 'Fixture', '127.0.0.1', 'Fixture', '')

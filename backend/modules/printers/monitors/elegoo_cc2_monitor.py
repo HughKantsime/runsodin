@@ -89,6 +89,10 @@ class Monitor(threading.Thread):
     def lifecycle(self, state, job, data, faults):
         from core.job_timeline import close_pause_episode, for_printer
         from core.physical_print import continuing_print_limit
+        from core import pending_print_ends
+        starting = state in ACTIVE
+        if not pending_print_ends.retry(self.pid, starting=starting) and starting:
+            return
         events = monitor_events()
         raw_name = job.get('filename')
         name = raw_name.strip() or None if isinstance(raw_name, str) else None
@@ -346,3 +350,5 @@ if __name__ == '__main__':
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: shutdown.set())
     supervise(shutdown)
+    from core import pending_print_ends
+    pending_print_ends.flush()
