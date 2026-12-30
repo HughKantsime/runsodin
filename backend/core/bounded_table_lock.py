@@ -46,7 +46,8 @@ def lock_tables(executor, tables, mode, *, total_ms=500):
     setting = "SELECT set_config('lock_timeout', %s, true)"
     for table in tables:
         left = int((deadline - time.monotonic()) * 1000)
-        wait = max(1, min(250, deadlock_ms // 2, left))
+        # Well under deadlock_timeout, so a cycle ends in a refusal of this request, never in a deadlock error.
+        wait = max(1, min(deadlock_ms // 2, left))
         execute(setting, (f'{wait}ms',))
         execute(f'LOCK TABLE public.{table} IN {mode} MODE')
     execute(setting, (previous,))

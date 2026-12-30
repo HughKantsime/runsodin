@@ -332,6 +332,15 @@ def test_bounded_lock(configured):
             assert conn.exec_driver_sql('SHOW lock_timeout').scalar_one() == previous
             locks = [s.replace('public.', '') for s in sql if s.startswith('LOCK TABLE')]
             assert locks == [f'LOCK TABLE {table} IN {MODE} MODE' for table in (JOURNAL, 'printers')]
+        # One table may use what is left of the half second when deadlock_timeout allows it.
+        conn.exec_driver_sql("SET LOCAL deadlock_timeout='1s'")
+        applied = []
+        event.listen(conn, 'before_cursor_execute', at_lock)
+        try:
+            lock_tables(conn, (JOURNAL,), MODE)
+        finally:
+            event.remove(conn, 'before_cursor_execute', at_lock)
+        assert 250 < int(applied[0]) <= 500
 
 
 @postgres
@@ -379,7 +388,7 @@ def test_lock_cycle(configured):
         writer.exec_driver_sql("UPDATE power_target_operations SET revision=revision WHERE FALSE")
         state, elapsed = attempt.result(timeout=2)
         assert state == '55P03'
-        assert .2 <= elapsed < .5
+        assert .2 <= elapsed < 1   # before deadlock_timeout (1 s)
 
 
 def test_busy_error_codes():
