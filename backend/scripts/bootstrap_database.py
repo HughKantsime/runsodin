@@ -23,16 +23,17 @@ MAX_ATTEMPTS = len(RETRY_DELAYS) + 1
 
 
 def _lock_unavailable(error: BaseException | None) -> bool:
-    if isinstance(error, MigrationError) and str(error) == "AMS validation authority busy":
-        return True
     seen = set()
     while error is not None and id(error) not in seen:
         seen.add(id(error))
+        if isinstance(error, MigrationError) and str(error) == "AMS validation authority busy":
+            return True
         if isinstance(error, DBAPIError):
             state = getattr(error.orig, "sqlstate", None) or getattr(error.orig, "pgcode", None)
             if state in ("55P03", "40P01"):
                 return True
-        error = error.__cause__
+        # Validators replace driver errors with "raise ... from None": only the context still has them.
+        error = error.__cause__ or error.__context__
     return False
 
 
@@ -42,8 +43,6 @@ def _bootstrap_with_retry(engine: Engine) -> dict[str, object] | None:
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
             return bootstrap_database(engine)
-        except (UnsupportedPostgresVersion, FilamentEvidenceBackfillError):
-            raise
         except Exception as exc:
             if not _lock_unavailable(exc):
                 raise

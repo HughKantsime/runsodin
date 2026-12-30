@@ -113,17 +113,41 @@ def dialect(request, monkeypatch):
     return request.param
 
 
-@pytest.mark.parametrize("failure", ["ams", "lock", "wrapped_deadlock"])
+def raised(outer, inner):
+    """``outer`` as Python leaves it after ``raise outer from None`` while handling ``inner``."""
+    try:
+        try:
+            raise inner
+        except Exception:
+            raise outer from None
+    except Exception as error:
+        return error
+
+
+@pytest.mark.parametrize("failure", ["ams", "lock", "wrapped_deadlock", "hidden_lock", "wrapped_ams", "backfill_deadlock"])
 def test_only_postgres_retries_lock_errors(dialect, failure, capsys):
     if failure == "ams":
         error = MigrationError("AMS validation authority busy")
     elif failure == "lock":
         error = database_error("55P03")
+    elif failure == "hidden_lock":
+        error = raised(MigrationError("storage contract differs"), database_error("55P03"))
+        assert error.__cause__ is None
+    elif failure == "wrapped_ams":
+        error = RuntimeError("wrapped")
+        error.__cause__ = MigrationError("AMS validation authority busy")
+    elif failure == "backfill_deadlock":
+        error = filament_evidence_backfill.FilamentEvidenceBackfillError("Backfill failed")
+        error.__cause__ = database_error("40P01")
     else:
         error = RuntimeError("wrapped")
         error.__cause__ = database_error("40P01")
     script.bootstrap_database.side_effect = [error, {}]
-    if dialect == "sqlite":
+    if dialect == "sqlite" and failure == "backfill_deadlock":
+        assert script.main() == 1
+        script.sleep.assert_not_called()
+        assert capsys.readouterr().err.startswith("Backfill failed\nCause: ")
+    elif dialect == "sqlite":
         with pytest.raises(type(error)) as caught:
             script.main()
         assert caught.value is error
