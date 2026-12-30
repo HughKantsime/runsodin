@@ -358,7 +358,9 @@ export default function GeneralTab() {
   // The saved farm time zone, when there is one: what a quiet-hours window with no zone is offered.
   const farmZone = (configData?.farm_timezone as string | null | undefined) || ''
   const gap = Number(settings.gapSeconds)
-  const validGap = settings.gapSeconds !== '' && Number.isInteger(gap) && gap >= 0 && gap <= 1800
+  const readableGap = settings.gapSeconds !== '' && Number.isInteger(gap) && gap >= 0 && gap <= 1800
+  // The field is disabled while sending is off: a half-typed value there must not block Save.
+  const validGap = readableGap || !settings.sending
   const hours = settings.offlineHours === null ? 0 : Number(settings.offlineHours)
   const validHours = settings.offlineHours === null || (Number.isInteger(hours) && hours >= 1 && hours <= 720)
   const handleSave = (confirmed = false) => {
@@ -378,7 +380,7 @@ export default function GeneralTab() {
       ...(autoPlan !== (configData?.scheduler_auto_plan ?? false) ? { scheduler_auto_plan: autoPlan } : {}),
       ...(hours !== (configData?.scheduler_skip_offline_hours ?? 0) ? { scheduler_skip_offline_hours: hours } : {}),
       ...(jobOrder !== (configData?.scheduler_job_order ?? 'queue') ? { scheduler_job_order: jobOrder } : {}),
-      ...(gap !== (configData?.auto_start_gap_seconds ?? 0) ? { auto_start_gap_seconds: gap } : {}) })
+      ...(readableGap && gap !== (configData?.auto_start_gap_seconds ?? 0) ? { auto_start_gap_seconds: gap } : {}) })
   }
 
   return (

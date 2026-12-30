@@ -44,10 +44,14 @@ H3C_REPLY_DISCONNECTED = (
 _sending_error = ContextVar("automatic_sending_error", default=None)
 
 
-def sending_allowed(conn):
+def sending_allowed(conn=None, *, engine=None):
+    """Read on the caller's connection, or on a new one from `engine`."""
     from core.scheduler_settings import auto_dispatch_enabled
     try:
-        return auto_dispatch_enabled(conn)
+        if engine is None:
+            return auto_dispatch_enabled(conn)
+        with engine.connect() as own:
+            return auto_dispatch_enabled(own)
     except Exception as exc:
         _sending_error.set(type(exc).__name__)
         return False

@@ -124,9 +124,15 @@ def test_off_and_markers_commit_together(review_db, device, monkeypatch):
     assert marker(db) and marker(db, 10) and scheduler_settings.auto_dispatch_enabled(db)
     save(db, False)
     assert marker(db) is None and marker(db, 10) is None
+    # A start being queued during the save can still commit its marker afterwards.
+    quiet_dispatch.save_marker(59)
     save(db, True)
+    assert marker(db) is None
     quiet_dispatch.retry_quiet_dispatches()
     assert not device
+    quiet_dispatch.save_marker(59)
+    save(db, True)  # No change: a retry saved while sending is on stays.
+    assert marker(db)
 
 
 @pytest.mark.parametrize("source", ["finished", "plate", "idle", "manual"])
@@ -296,3 +302,27 @@ def test_bambu_disable_during_upload(review_db, tmp_path, monkeypatch, source, v
     else:
         assert success, message
         assert commands == ["start_print"]
+
+
+def test_lost_connection_at_the_command_check_is_no_start(review_db, device):
+    from modules.printers import maintenance_gate
+
+    class Lost:
+        def connect(self):
+            raise RuntimeError("connection lost")
+
+    save(review_db, True)
+    errors = dispatch._sending_error.set(None)
+    source = dispatch._automatic.set("idle")
+    try:
+        assert dispatch.sending_allowed(engine=Lost()) is False
+        assert dispatch._sending_error.get() == "RuntimeError"
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(maintenance_gate, "refusal", lambda *a: None)
+            patch.setattr(maintenance_gate, "experimental_refusal", lambda *a, **k: None)
+            with maintenance_gate.command_context(Lost(), {"printer_id": 59}):
+                with pytest.raises(maintenance_gate.AutomaticSendingOff):
+                    maintenance_gate.check_command()
+    finally:
+        dispatch._automatic.reset(source)
+        dispatch._sending_error.reset(errors)

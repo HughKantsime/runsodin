@@ -95,10 +95,8 @@ def check_command(*, expected_h3c=None):
             raise ExperimentalNotEnabled(reason)
         # Only mapped starts repeat full claim admission after upload.
         from modules.printers import dispatch
-        if dispatch._automatic.get():
-            with engine.connect() as conn:
-                if not dispatch.sending_allowed(conn):
-                    raise AutomaticSendingOff("Automatic sending is off. No print was started.")
+        if dispatch._automatic.get() and not dispatch.sending_allowed(engine=engine):
+            raise AutomaticSendingOff("Automatic sending is off. No print was started.")
 
 
 def start_gate(engine, printer_id):

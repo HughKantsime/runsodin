@@ -318,6 +318,20 @@ it('shows effective sending and turns it off without confirmation', async () => 
   await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ auto_dispatch_enabled: false })))
 })
 
+it('turns sending off although the wait field holds a half-typed value', async () => {
+  api.config = { auto_dispatch_enabled: true, auto_start_gap_seconds: 30 }
+  mount()
+  const toggle = screen.getByRole('switch', { name: 'Send planned jobs automatically' })
+  await waitFor(() => expect(toggle).toBeChecked())
+  const save = screen.getByRole('button', { name: /Save Scheduling Settings/ })
+  fireEvent.change(screen.getByRole('spinbutton', { name: /Wait between automatic starts/ }), { target: { value: '' } })
+  expect(save).toBeDisabled()
+  fireEvent.click(toggle)
+  fireEvent.click(save)
+  await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ auto_dispatch_enabled: false })))
+  expect(api.update.mock.calls[0][0]).not.toHaveProperty('auto_start_gap_seconds')
+})
+
 it.each([undefined, 0, 2])('shows the affected fleet count only when available and positive (%s)', async count => {
   api.config = { auto_dispatch_enabled: false }
   mount(count === undefined ? undefined : Array(count).fill({ is_active: true, wait_for_plate_clear: false }))
