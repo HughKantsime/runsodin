@@ -82,6 +82,16 @@ After a database restore, ODIN checks saved copies again. If the name or content
 
 The database may have no record of copies made after the backup. Restoring the archive folder can also bring back copies you deleted. ODIN checks the expected names of recordings in the restored database. The archive settings show how many recordings still need checking. Use **Check for files without a recording** to list other files. ODIN never deletes those files automatically. Compare the videos in the archive’s year folders with the Timelapses list in ODIN. Check the printer, date and recording ID before removing any unwanted copies by hand.
 
+## Updates
+
+Run only one update or rollback at a time. Do not change `docker-compose.yml`, `.env` or the data folder between an update and its rollback.
+
+Run `./update.sh` from the install folder. With SQLite, the updater downloads the image, stops O.D.I.N., copies the database and checks the copy before starting the new version. The stop, copy and start step cannot be interrupted during an update or rollback. Larger databases take longer. If the copy or check fails, the updater restarts the old container. It keeps the three newest copies in `pre-update/` beside the database file (by default `/data/pre-update/`), separate from daily backups. A forced update also takes a copy.
+
+To go back, run `./update.sh --rollback` in the same folder. Keep the previous Docker image on the machine and `.odin-update-rollback` in the install folder. Check the time shown before confirming. Everything recorded since that time will be missing from the restored database. The updater checks the copy, saves the database it replaces as `pre-update/odin_failed_update_<UTC time>.db` with its write logs, then restores the copy and the previous version. This works offline. If the restore fails or the previous version fails to start or pass verification, the updater puts the replaced database back and restarts the version you were running. If rollback created a container because none existed, it removes that container on failure or cancellation. If the updater cannot put the files back, follow the printed recovery steps. Confirm the container has stopped before changing any files. Without a terminal, add `--yes`. The updater refuses unknown options and combinations of `--rollback` with `--force`, `-f` or `--no-backup`. Follow the printed instructions to keep that version in `.env`.
+
+The previous version will not start on a database a newer version has changed. On PostgreSQL or if the updater cannot identify the database, take your own backup first. The updater asks before continuing and requires `--no-backup` without a terminal. That option also skips the SQLite copy. Without a copy, restore your own backup first (use PostgreSQL’s tools for PostgreSQL), then start the previous version.
+
 ## SQLite backup
 
 1. Confirm the data volume has sufficient free space. ODIN requires at least twice the live database size or 16 MiB, whichever is greater.

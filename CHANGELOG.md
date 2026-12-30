@@ -4,6 +4,10 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- The updater (`update.sh`) now stops O.D.I.N. for a moment and keeps a copy of the database before it updates, and `./update.sh --rollback` puts that copy and the previous version back. Installs on PostgreSQL are told to take their own backup first, and an unattended update there needs `--no-backup`.
+
 ### Fixed
 
 - An earlier printer report could undo your Bambu AMS spool assignment in ODIN a minute or two later. ODIN now saves that report first. If the monitor can’t save it within two seconds, your change goes ahead and the earlier report can still undo it.

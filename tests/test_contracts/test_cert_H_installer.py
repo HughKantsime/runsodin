@@ -384,6 +384,9 @@ def test_update_force_pulls_published_image_from_registry():
 def test_update_failure_prints_rollback_that_actually_restores_previous_version():
     root = STATE["pub"]
     install_dir = root / root.name
+    container = f"{root.name}-odin"
+    previous = subprocess.check_output(["docker", "exec", container, "cat", "/app/VERSION"], text=True).strip()
+    image_id = subprocess.check_output(["docker", "inspect", "-f", "{{.Image}}", container], text=True).strip()
     result = _run(install_dir / "update.sh",
                   _update_env("pub_env", ODIN_REPO=_repo(root, STATE["current_version"]),
                               ODIN_READINESS_URL="http://127.0.0.1:27449/health/ready"),
@@ -392,22 +395,13 @@ def test_update_failure_prints_rollback_that_actually_restores_previous_version(
     _log("update-rollback-hint", out)
     assert result.returncode == 1, out
     assert "Container did not become healthy within 60s" in out and "Update failed." in out
-    hint = re.search(r"Rollback:\s+(ODIN_IMAGE=(\S+) docker compose up -d)", out)
-    assert hint, out
-    pinned = hint.group(2)
-    assert pinned == f"ghcr.io/hughkantsime/odin:v{STATE['current_version']}"
-    # Execute the printed rollback exactly as a user would, from the install directory.
-    env = {"PATH": BASE_PATH, "HOME": os.environ.get("HOME", "/tmp"), "ODIN_IMAGE": pinned}
-    up = subprocess.run(["docker", "compose", "up", "-d"], cwd=install_dir, env=env, capture_output=True, text=True, timeout=600)
+    assert f"To go back to v{previous} with your data as it was before this update: ./update.sh --rollback" in out
+    up = _run(install_dir / "update.sh", _update_env("pub_env"), "--rollback", "--yes", cwd=install_dir)
     _log("update-rollback-executed", up.stdout + up.stderr)
     assert up.returncode == 0, up.stderr[-2000:]
-    assert _container_image(f"{root.name}-odin") == pinned
-    deadline = time.monotonic() + 180
-    while time.monotonic() < deadline and not _ready(27434):
-        time.sleep(2)
     assert _ready(27434)
-    version = subprocess.run(["docker", "exec", f"{root.name}-odin", "cat", "/app/VERSION"], capture_output=True, text=True).stdout.strip()
-    assert version == STATE["current_version"]
+    assert subprocess.check_output(["docker", "inspect", "-f", "{{.Image}}", container], text=True).strip() == image_id
+    assert subprocess.check_output(["docker", "exec", container, "cat", "/app/VERSION"], text=True).strip() == previous
 
 
 def _assert_self_updated(install_dir: Path, newer: Path, out: str) -> None:

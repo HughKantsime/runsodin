@@ -100,10 +100,11 @@ def test_fresh_sqlite_bootstrap_succeeds(tmp_path):
 
 def test_update_rollback_instruction_targets_the_image_compose_runs():
     src = UPDATE_SH.read_text(encoding="utf-8")
-    rollback_lines = [line for line in src.splitlines() if "Rollback" in line or "docker compose up -d" in line]
-    assert rollback_lines
-    # A working rollback must pin the compose image (e.g. ODIN_IMAGE=...:vX) rather than only pulling a tag.
-    assert any("ODIN_IMAGE=" in line for line in rollback_lines), rollback_lines
+    start = src.split("start_previous_image() {", 1)[1].split("\n}", 1)[0]
+    assert 'ODIN_IMAGE="$previous_id" "${compose_cmd[@]}" up -d' in start.strip().splitlines()
+    rollback = src.split("\nrollback() {", 1)[1].split("\n}", 1)[0]
+    assert re.search(r"^\s*start_previous_image\b", rollback, re.MULTILINE)
+    assert "Rollback: ODIN_IMAGE=" not in src
 
 
 def test_customer_promotion_uses_checker_before_latest_without_fleet_health():
