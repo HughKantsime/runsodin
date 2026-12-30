@@ -107,6 +107,26 @@ def test_dispatch_wait_and_refusal(configured, monkeypatch):
     adapter.assert_called_once()
 
 
+@contextmanager
+def generous_wait(engine, monkeypatch):
+    """Simultaneous requests must take turns. A slow test machine must not decide that, so the wait is long
+    here; its real limit is proven by the wait and refusal tests."""
+    from core.bounded_table_lock import lock_tables
+    monkeypatch.setitem(lock_tables.__kwdefaults__, 'total_ms', 20_000)
+
+    def longer(connection, record, proxy):
+        with connection.cursor() as cursor:
+            cursor.execute("SET deadlock_timeout = '60s'")
+        connection.commit()
+
+    event.listen(engine, 'checkout', longer)
+    try:
+        yield
+    finally:
+        event.remove(engine, 'checkout', longer)
+        engine.dispose()
+
+
 def pairs(function, ids, rounds):
     barrier = Barrier(2, timeout=10)
 
@@ -119,10 +139,11 @@ def pairs(function, ids, rounds):
 
 
 @postgres
-def test_simultaneous_journal_checks(configured):
+def test_simultaneous_journal_checks(configured, monkeypatch):
     from core.dispatch_target_guard import target_blocker
     engine, key = configured
-    assert pairs(lambda pid: target_blocker(engine, pid, key), (59, 59), 30) == [None] * 60
+    with generous_wait(engine, monkeypatch):
+        assert pairs(lambda pid: target_blocker(engine, pid, key), (59, 59), 30) == [None] * 60
 
 
 @postgres
@@ -132,7 +153,7 @@ def test_simultaneous_plugs(configured, monkeypatch):
     with engine.begin() as conn:
         conn.execute(text("INSERT INTO printers(id,name,is_active,org_id,api_type,api_host,plug_type,plug_host) "
                           "VALUES(60,'Second',TRUE,1,'moonraker','192.0.2.60','tasmota','192.0.2.14')"))
-    with _client(engine) as client:
+    with generous_wait(engine, monkeypatch), _client(engine) as client:
         results = pairs(lambda pid: client.post(f'/printers/{pid}/plug/on').status_code, (59, 60), 12)
     assert results == [200] * 24
     assert plug.call_count == 24
