@@ -2,6 +2,7 @@
 import logging
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DBAPIError
 from core.error_buffer import error_buffer
 log = logging.getLogger("odin.api")
 
@@ -79,9 +80,21 @@ def register_error_handlers(app: FastAPI):
         from core.errors import request_validation_response
         return request_validation_response(exc)
 
+    @app.exception_handler(DBAPIError)
+    async def _database_error_handler(request: Request, exc: DBAPIError):
+        state = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+        if state not in ("55P03", "40P01"):
+            raise exc
+        log.warning("Database busy on %s %s (SQLSTATE %s)", request.method, request.url.path, state)
+        error = OdinError(ErrorCode.database_busy, "The database is busy. Try again in a moment.", status=503)
+        return JSONResponse(status_code=error.status, content=error.to_envelope(), headers={"Retry-After": "1"})
+
     # Global exception handler — capture unhandled exceptions into ring buffer
     @app.exception_handler(Exception)
     async def _unhandled_exception_handler(request: Request, exc: Exception):
+        # Starlette wraps an error with its own handler once the response has started: record the real one.
+        if isinstance(exc, RuntimeError) and isinstance(exc.__cause__, DBAPIError):
+            exc = exc.__cause__
         error_buffer.capture(exc, request)
         log.error("Unhandled exception on %s %s: %s", request.method, request.url.path, exc, exc_info=True)
         # Dual-shape envelope (see HTTPException handler above). Keep

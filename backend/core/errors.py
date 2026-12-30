@@ -101,6 +101,7 @@ class ErrorCode(str, Enum):
 
     # Infra / platform
     itar_outbound_blocked = "itar_outbound_blocked"
+    database_busy = "database_busy"
     upstream_unavailable = "upstream_unavailable"
     rate_limited = "rate_limited"
     internal_error = "internal_error"
@@ -109,6 +110,7 @@ class ErrorCode(str, Enum):
 
 # Codes where a client should retry after a brief backoff.
 _RETRIABLE_CODES: set[ErrorCode] = {
+    ErrorCode.database_busy,
     ErrorCode.upstream_unavailable,
     ErrorCode.timelapse_delete_continues,
     ErrorCode.rate_limited,
