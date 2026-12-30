@@ -231,7 +231,7 @@ def test_changed_entry_stops_recovery_and_delete(encoder, review_db, monkeypatch
 @pytest.mark.parametrize('boundary', ['intent', 'unlink-1', 'unlink-3', 'rmdir-1'])
 def test_delete_during_interrupted_removal(encoder, review_db, monkeypatch, boundary):
     from core import timelapse_digest, timelapse_drain_fs, timelapse_request_budget, timelapse_staging_fs
-    from modules.archives import timelapse_recovery_evidence
+    from modules.archives import timelapse_lifetime_action, timelapse_recovery_evidence
 
     interrupt(encoder, review_db, monkeypatch, boundary)
     value = ready(encoder, review_db)
@@ -242,7 +242,7 @@ def test_delete_during_interrupted_removal(encoder, review_db, monkeypatch, boun
     ticks = count()
     clock = SimpleNamespace(monotonic=lambda: 100.0 + next(ticks) / 10000)
     for module in (timelapse_recovery_evidence, timelapse_digest, timelapse_request_budget,
-                   timelapse_staging_fs, timelapse_drain_fs):
+                   timelapse_staging_fs, timelapse_drain_fs, timelapse_lifetime_action):
         monkeypatch.setattr(module, 'time', clock)
     assert prepare(value).created
     assert retire_sealed_lifetime(engine, root, tid, credential(engine), expected_nonce=nonce).state == 'complete'

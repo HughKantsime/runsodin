@@ -32,6 +32,7 @@ All notable changes to O.D.I.N. are documented here.
 - Square: stock from an assembly finished after its product's starting count was set could not be sent. ODIN asked for a review that no screen offered. Such assemblies are now ready to send.
 - Timelapses: the video of a very long print is no longer lost. The time ODIN allows for making the video now grows with the number of frames; before, a print of more than about 30 hours could end with no timelapse video on a small host.
 - Timelapses: capturing a frame slows down much less as a recording grows, so long prints keep closer to the interval you set and hold up other printers' recordings less.
+- Timelapses: deleting a recording is much faster, and the time no longer grows with the square of its length. A long recording can still need more than one try; each try continues where the last one stopped.
 
 ## [2.14.0] - 2026-12-28
 

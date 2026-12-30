@@ -68,7 +68,7 @@ def _inventory(db,media,owner,*,graph_scope=None):
  if any(f['kind']=='file' and not f.get('digest_sha256') for f in selected_facts) and confirmation(db,life,graph_scope):
   _refuse('removal_unverified')
  from modules.archives.timelapse_speed_dependencies import physical_partition
- owned_ops,outgoing_speed=physical_partition(db,lifetime,ops,scope=graph_scope)
+ owned_ops,outgoing_speed=physical_partition(db,lifetime,ops,scope=graph_scope,bulk=True)
  other_live=[dict(r) for r in db.execute(text('SELECT id,filename,ownership_operation_id FROM timelapses WHERE id<>:id LIMIT :limit'),{'id':media.id,'limit':MAX_OBJECTS+1}).mappings()]
  if len(other_live)>MAX_OBJECTS:_refuse('manifest_limit')
  zero=media.status=='failed' and type(media.frame_count) is int and media.frame_count==0 and not ops
