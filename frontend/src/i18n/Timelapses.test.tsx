@@ -1,5 +1,5 @@
 import '../test/preloadLocales'
-import { fireEvent, render, screen, waitFor, cleanup } from '@testing-library/react'
+import { within, fireEvent, render, screen, waitFor, cleanup } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -11,13 +11,13 @@ import TimelapseFrames from '../components/admin/TimelapseFrames'
 import { describeTimelapseStatus } from '../components/printers/TimelapseStatusLine'
 import { timelapses } from '../api/cameras'
 import { requestMessage } from './requestError'
-import { translator } from './translate'
+import { translator, type Locale } from './translate'
 
 vi.mock('../permissions', () => ({ canDo: () => true, getCurrentUser: () => ({ role: 'admin', group_id: null }) }))
 const recording = { id: 7, printer_id: 3, printer_name: 'Ready', status: 'ready', frame_count: 1234,
   duration_seconds: 61.5, created_at: '2026-12-12T20:00:00Z' }
 
-function mount(locale: 'de' | 'ja', children: React.ReactNode) {
+function mount(locale: Locale, children: React.ReactNode) {
   localStorage.setItem('odin-locale', locale)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(['auth', 'me'], { id: 1, username: 'Admin', role: 'admin', group_id: null })
@@ -25,6 +25,86 @@ function mount(locale: 'de' | 'ja', children: React.ReactNode) {
 }
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.removeItem('odin-locale') })
+
+async function attemptDelete(reply: () => Response, release = false, locale: Locale = 'en') {
+  const t = translator(locale)
+  const row = release ? { ...recording, needs_attention: true, leftovers: [{ relative_path: 'unknown.mp4' }] } : recording
+  const requests: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'DELETE') {
+      requests.push([url, init.method, init.headers])
+      return requests.length === 1 ? reply() : new Response(null, { status: 204 })
+    }
+    if (url.startsWith('/api/printers')) return Response.json([])
+    if (url === '/api/timelapses/7') return Response.json(row, { headers: { ETag: '"verified"' } })
+    return Response.json({ total: 1, timelapses: [row] })
+  }))
+  mount(locale, <Timelapses />)
+  fireEvent.click(await screen.findByText(release ? t('tl.release', { id: 7 }) : t('tl.delete', { id: 7 })))
+  fireEvent.click(await screen.findByText(release ? t('tl.confirm_release') : t('tl.confirm_delete')))
+  await screen.findByRole('alert')
+  return requests
+}
+
+it.each([false, true])('continues only on explicit retry with the same recording version (release %s)', async release => {
+  const requests = await attemptDelete(() => Response.json({
+    detail: 'Server wording', error: { code: 'timelapse_delete_continues', retriable: true },
+  }, { status: 503, headers: { 'Retry-After': '1' } }), release)
+  const dialog = within(screen.getByRole('alertdialog'))
+  const label = release ? 'Retry release' : 'Retry deletion'
+  expect(dialog.getByRole('alert').textContent).toBe(`ODIN needs more time to delete this recording. Press ${label} to continue where it stopped.`)
+  const request = [release ? '/api/timelapses/7?release=true' : '/api/timelapses/7', 'DELETE', { 'If-Match': '"verified"' }]
+  expect(requests).toEqual([request])
+  fireEvent.click(dialog.getByRole('button', { name: label }))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  expect(requests).toEqual([request, request])
+})
+
+it.each(['de', 'es', 'it', 'ja'] as const)('names the %s retry button in Foundry', async locale => {
+  document.documentElement.dataset.themeFamily = 'foundry'
+  try {
+    const t = translator(locale)
+    await attemptDelete(() => Response.json({ error: { code: 'timelapse_delete_continues' } }, { status: 503 }), false, locale)
+    const label = t('tl.retry_delete')
+    expect(screen.getByRole('button', { name: label })).toBeEnabled()
+    expect(screen.getByRole('alert').textContent).toBe(t('tl.delete_continues', { retry: label }))
+    expect(screen.getByRole('alert')).toHaveTextContent(label)
+  } finally { delete document.documentElement.dataset.themeFamily }
+})
+
+it('explains an ordinary refusal with the support code and the plain deletion warning', async () => {
+  await attemptDelete(() => Response.json({ detail: 'Timelapse retirement refused: manifest_limit' }, { status: 503 }))
+  expect(screen.getByRole('alert').textContent).toBe('ODIN could not delete this recording. Try again. If it keeps failing, give support this code: manifest_limit.')
+  expect(screen.getByText('Delete this recording and its captured files? This cannot be undone.')).toBeVisible()
+})
+
+it.each([
+  'The recordings folder changed after deletion started. This deletion cannot resume on the new copy.',
+  'ODIN could not verify the recording files. Check their contents and permissions before retrying.',
+])('keeps the complete deletion explanation: %s', async detail => {
+  await attemptDelete(() => Response.json({ detail }, { status: 503 }))
+  expect(screen.getByRole('alert').textContent).toBe(detail)
+})
+
+it.each([
+  ['network failure', () => { throw new TypeError('Failed to fetch') }],
+  ['unreadable response', () => new Response('Bad gateway', { status: 502 })],
+  ['unexpected success', () => Response.json({})],
+] as const)('explains an unknown deletion outcome after %s', async (_, reply) => {
+  await attemptDelete(reply)
+  expect(screen.getByRole('alert').textContent).toBe('ODIN could not confirm the deletion. It may already be done. Refresh the page to check.')
+})
+
+it('keeps the localized conflict message and requires a fresh selection', async () => {
+  await attemptDelete(() => Response.json({ detail: { message: 'Conflict' } }, { status: 409 }), false, 'ja')
+  expect(screen.getByRole('alert').textContent).toBe(translator('ja')('tl.files_changed'))
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+})
+
+it('keeps the release message for ordinary refusals', async () => {
+  await attemptDelete(() => Response.json({ detail: 'Timelapse retirement refused: object_changed' }, { status: 503 }), true, 'de')
+  expect(screen.getByRole('alert').textContent).toBe(translator('de')('tl.release_error'))
+})
 
 for (const locale of ['de', 'ja'] as const) {
   const t = translator(locale)

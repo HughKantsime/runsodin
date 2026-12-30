@@ -133,7 +133,11 @@ export const timelapses = {
 
 async function timelapseError(response: Response) {
   const body = await response.json().catch(() => ({}))
-  const message = body.detail?.message || body.detail
+  const message = body?.detail?.message || body?.detail
   const error = message ? new Error(message) : new RequestFallback(t => t('tl.refused', { status: response.status }))
-  return Object.assign(error, { status: response.status })
+  return Object.assign(error, {
+    status: response.status,
+    code: body?.error?.code,
+    detail: typeof message === 'string' ? message : undefined,
+  })
 }

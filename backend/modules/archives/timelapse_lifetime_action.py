@@ -705,7 +705,9 @@ def retire_sealed_lifetime(engine,root,tid,evidence,*,expected_nonce,budget=None
             def check_time():
                 # Leave room for the fenced reload and commit. Never start
                 # another batch with only the end of the allowance left.
-                if _nearly_spent(budget):_refuse('manifest_limit')
+                if _nearly_spent(budget):
+                    budget.batch_time_spent = True
+                    _refuse('manifest_limit')
 
             ordered=sorted(physical,key=lambda r:(r['kind']=='directory',-r['relative_path'].count('/'),r['object_index']))
             movement=_indexed(plan,'moves')

@@ -52,6 +52,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- When a long recording needs more than one step to delete, the Timelapses page now says so and that Retry continues where it stopped. Other delete problems no longer show only an internal code.
 - Timelapses: deleting a recording no longer takes time that grows with the square of its length; a recording of an ordinary print is deleted in one go.
 - Timelapses: capturing a frame slows down much less as a recording grows, so long prints keep closer to the interval you set and hold up other printers' recordings less.
 - Settings > Vigil AI: a detection model that has been verified now stays "ready" during a print. Before, its reported readiness dropped back to "loaded; inference not yet verified" after every once-a-minute recheck until the next frame was analysed.
