@@ -52,10 +52,16 @@ function RecordingPicture({ row }: { row: Timelapse }) {
       onError={() => setFailed(true)} />
   </div>
 }
-function deletionMessage(detail: string | undefined, t: Translate) {
+function deletionMessage(detail: string | undefined, status: number | undefined, t: Translate) {
   if (detail === 'The recording is busy. Please try again.') return t('tl.busy')
   const prefix = 'Timelapse retirement refused: '
   if (detail?.startsWith(prefix)) return t('tl.delete_refused', { code: detail.slice(prefix.length) })
+  if (status && status >= 500) {
+    if (detail === 'ODIN could not verify the recording files. Check their contents and permissions before retrying.') {
+      return t('tl.removal_unverified')
+    }
+    return t('tl.delete_error')
+  }
   return detail || t('tl.delete_error')
 }
 type Selection = { row: Timelapse; etag: string; owner: string; epoch: number }
@@ -128,9 +134,11 @@ export default function Timelapses() {
       retire(); await client.invalidateQueries({ queryKey: ['timelapses', owner] })
     } catch (err: any) {
       if (!current() || epoch !== generation.current || abort.signal.aborted) return
-      if (err?.status === 409) {
+      const interrupted = !chosen.row.needs_attention && err?.status >= 500 &&
+        err.detail === 'The recordings folder changed after deletion started. This deletion cannot resume on the new copy.'
+      if (err?.status === 409 || interrupted) {
         retire()
-        setError(t('tl.files_changed'))
+        setError(interrupted ? t('tl.removal_interrupted') : t('tl.files_changed'))
         await client.invalidateQueries({ queryKey: ['timelapses', owner] })
       } else if (err?.status === 412) {
         setConfirm(false); setSelection(null)
@@ -139,7 +147,7 @@ export default function Timelapses() {
       } else if (err?.code === 'timelapse_delete_continues') {
         setError(t('tl.delete_continues', { retry: retryLabel }))
       } else if (chosen.row.needs_attention) setError(t('tl.release_error'))
-      else setError(deletionMessage(err?.detail, t))
+      else setError(deletionMessage(err?.detail, err?.status, t))
     } finally { if (current() && epoch === generation.current) { pendingRef.current = false; setPending(false) } }
   }
   async function restore(row: Timelapse) {

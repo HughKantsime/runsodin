@@ -71,6 +71,116 @@ def delete(activated):
         'Authorization': 'Bearer ' + token, 'If-Match': f'"{nonce}"'})
 
 
+def assert_plain_limit(response):
+    assert response.status_code == 503
+    assert response.json()['detail'] == 'Timelapse retirement refused: manifest_limit'
+    assert response.json().get('error', {}).get('code') != 'timelapse_delete_continues'
+    assert 'Retry-After' not in response.headers
+
+
+def test_deadline_during_initial_verification(activated, monkeypatch):
+    _, engine, root, _, _, _ = activated
+    before = files(root)
+    capture = preparation._capture
+
+    def spend_time(*args, **kwargs):
+        manifest = capture(*args, **kwargs)
+        monkeypatch.setattr(timelapse_request_budget, 'time', SimpleNamespace(monotonic=lambda: time.monotonic() + 61))
+        return manifest
+
+    monkeypatch.setattr(preparation, '_capture', spend_time)
+    response = delete(activated)
+    with engine.connect() as db:
+        assert db.scalar(text('SELECT count(*) FROM timelapse_retirements')) == 0
+    assert files(root) == before
+    assert_plain_limit(response)
+
+
+def test_only_a_new_seal_counts_as_progress(activated, monkeypatch):
+    _, engine, _, _, _, _ = activated
+    prepare = preparation.prepare_request_lifetime_retirement
+
+    def expire_after_prepare(*args, **kwargs):
+        result = prepare(*args, **kwargs)
+        kwargs['budget'].deadline = 0
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(preparation, 'prepare_request_lifetime_retirement', expire_after_prepare)
+        first = delete(activated)
+        assert first.status_code == 503
+        assert first.json()['error']['code'] == 'timelapse_delete_continues'
+        with engine.connect() as db:
+            assert db.scalar(text("SELECT count(*) FROM timelapse_retirement_moves WHERE phase='planned'")) > 0
+        assert_plain_limit(delete(activated))
+    assert delete(activated).status_code == 204
+
+
+def test_batch_progress_is_request_local(activated, monkeypatch):
+    def stop_after(boundary, seconds):
+        original = getattr(action, boundary)
+        offset = 0
+        clock = SimpleNamespace(monotonic=lambda: time.monotonic() + offset)
+
+        def spend_time(*args, **kwargs):
+            nonlocal offset
+            result = original(*args, **kwargs)
+            offset = seconds
+            return result
+
+        with monkeypatch.context() as patch:
+            patch.setattr(timelapse_request_budget, 'time', clock)
+            patch.setattr(action, 'time', clock)
+            patch.setattr(action, boundary, spend_time)
+            return delete(activated)
+
+    # First admit the moves, then time out verifying the same pending batch.
+    assert stop_after('verify_action', 61).json()['error']['code'] == 'timelapse_delete_continues'
+    assert_plain_limit(stop_after('verify_action', 61))
+    # This request can only make progress by committing a batch.
+    assert stop_after('_confirm', 59).json()['error']['code'] == 'timelapse_delete_continues'
+    assert delete(activated).status_code == 204
+
+
+def test_failed_seal_commit_does_not_count(activated, monkeypatch):
+    prepare = preparation.prepare_request_lifetime_retirement
+    budgets = []
+
+    def fail_commit(db):
+        budgets[0].deadline = 0
+        preparation._refuse('manifest_limit')
+
+    def fail_seal(*args, **kwargs):
+        budgets.append(kwargs['budget'])
+        with monkeypatch.context() as patch:
+            patch.setattr(preparation.Session, 'commit', fail_commit)
+            return prepare(*args, **kwargs)
+
+    monkeypatch.setattr(preparation, 'prepare_request_lifetime_retirement', fail_seal)
+    assert_plain_limit(delete(activated))
+    assert not budgets[0].progress_committed
+
+
+@pytest.mark.parametrize('error,reason', [
+    (timelapse_staging_fs.StagingFilesystemUnavailable('manifest_limit'), 'manifest_limit'),
+    (DrainFilesystemUnavailable('phase_uncertain'), 'phase_uncertain'),
+    (MemberMismatch('/private/recording.mp4'), 'object_changed'),
+    (ManifestUnavailable('/private/recording.mp4'), None),
+])
+def test_retirement_warning_contains_only_class_and_reason(activated, monkeypatch, caplog, error, reason):
+    def refuse(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(action, 'retire_sealed_lifetime', refuse)
+    assert delete(activated).status_code == 503
+    warnings = [r for r in caplog.records if r.name == 'modules.archives.timelapse_media_provider']
+    if reason is None:
+        assert not warnings
+    else:
+        assert [(r.levelname, r.getMessage(), r.exc_info) for r in warnings] == [
+            ('WARNING', f'Timelapse retirement refused: {type(error).__name__} ({reason})', None)]
+
+
 def test_deadline_during_absence_check_after_fsync(activated, monkeypatch):
     original = action.LifetimeDrainFilesystem.assert_absent
     seen = set()
@@ -122,7 +232,7 @@ def test_delete_guard_unavailable(activated, monkeypatch, phase):
     monkeypatch.setattr(phase, 'acquire_media_guard', unavailable)
     response = delete(activated)
     assert response.status_code == 503
-    assert response.json()['detail'] == 'Timelapse retirement refused: writer_active'
+    assert response.json()['detail'] == 'Timelapse retirement refused: phase_uncertain'
     assert 'Retry-After' not in response.headers
 
 

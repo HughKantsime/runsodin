@@ -410,6 +410,7 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
      else:bind_plan(db,confirmed,expected_nonce,plan)
     if sealed and not files:
      db.commit()
+     if retry and _budget: _budget.progress_committed = True
      return PreparedRetirement(expected_nonce,'pending',False)
     if files:
      record(db,'released',files,tid,expected_nonce,principal['id'])
@@ -458,6 +459,7 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
     else:
      log_audit(db,'retirement_prepare','timelapse',tid,{'operation_id':expected_nonce,'actor_id':principal['id'],'lifetime_nonce':inv['lifetime']})
     check_deadline(deadline);db.commit()
+    if _budget: _budget.progress_committed = True
     return PreparedRetirement(expected_nonce,'pending',True)
  except RetirementUnavailable as error:
   if (error.reason=='removal_unverified' and sealed and sealed['confirmation']

@@ -247,9 +247,10 @@ def delete_timelapse(timelapse_id:int,request:Request,release:bool=False,db:Sess
     except MediaGuardBusy:
         return _recording_busy()
     except MediaGuardUnavailable:
-        raise HTTPException(503, detail=timelapse_leftovers.deletion_refusal('writer_active')) from None
+        raise HTTPException(503, detail=timelapse_leftovers.deletion_refusal('phase_uncertain')) from None
     except RetirementUnavailable as error:
-        if error.reason == 'manifest_limit' and budget is not None and budget.time_spent():
+        if (error.reason == 'manifest_limit' and budget is not None
+                and budget.progress_committed and budget.time_spent()):
             retry = OdinError(ErrorCode.timelapse_delete_continues,
                               'ODIN needs more time to delete this recording. Try again to continue where it stopped.',
                               status=503)

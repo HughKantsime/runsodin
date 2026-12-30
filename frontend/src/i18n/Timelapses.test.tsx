@@ -93,11 +93,34 @@ it('explains an ordinary refusal with the support code and the plain deletion wa
 })
 
 it.each([
-  'The recordings folder changed after deletion started. This deletion cannot resume on the new copy.',
-  'ODIN could not verify the recording files. Check their contents and permissions before retrying.',
-])('keeps the complete deletion explanation: %s', async detail => {
-  await attemptDelete(() => Response.json({ detail }, { status: 503 }))
-  expect(screen.getByRole('alert').textContent).toBe(detail)
+  ['The recordings folder changed after deletion started. This deletion cannot resume on the new copy.', 'tl.removal_interrupted'],
+  ['ODIN could not verify the recording files. Check their contents and permissions before retrying.', 'tl.removal_unverified'],
+] as const)('keeps the complete deletion explanation in German: %s', async (detail, key) => {
+  await attemptDelete(() => Response.json({ detail }, { status: 503 }), false, 'de')
+  const t = translator('de')
+  expect(screen.getByRole('alert').textContent).toBe(t(key))
+  if (key === 'tl.removal_unverified') {
+    expect(within(screen.getByRole('alertdialog')).getByRole('button', { name: t('tl.retry_delete') })).toBeEnabled()
+  }
+})
+
+it('closes the dialog and reloads the list when deletion cannot resume', async () => {
+  const detail = 'The recordings folder changed after deletion started. This deletion cannot resume on the new copy.'
+  const requests = await attemptDelete(() => Response.json({ detail }, { status: 503 }), false, 'de')
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(screen.queryByRole('button', { name: translator('de')('tl.retry_delete') })).toBeNull()
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith('/api/timelapses?'))).toHaveLength(2)
+  expect(requests).toHaveLength(1)
+})
+
+it('explains an unknown JSON gateway error in German', async () => {
+  await attemptDelete(() => Response.json({ detail: 'Gateway Timeout' }, { status: 504 }), false, 'de')
+  expect(screen.getByRole('alert').textContent).toBe(translator('de')('tl.delete_error'))
+})
+
+it('preserves the detail of a client error', async () => {
+  await attemptDelete(() => Response.json({ detail: 'Invalid lifetime If-Match' }, { status: 400 }), false, 'de')
+  expect(screen.getByRole('alert').textContent).toBe('Invalid lifetime If-Match')
 })
 
 it.each([

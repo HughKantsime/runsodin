@@ -9,6 +9,7 @@ class VerificationBudget:
         self.deadline = time.monotonic() + 60
         self.remaining = 32 * (1 << 30)
         self.batch_time_spent = False
+        self.progress_committed = False
 
     def time_spent(self):
         # A batch can stop for the commit reserve before the hard deadline.

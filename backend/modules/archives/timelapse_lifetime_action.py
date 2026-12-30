@@ -235,6 +235,8 @@ def _transaction(engine,evidence,tid,nonce,identity,expected=None,*,guard,handof
         _expire_action_lease(db,lease);committing=True
         db.commit()
         if handoff is not None:
+            if budget is not None:
+                budget.progress_committed = True
             if handoff:_refuse('phase_uncertain')
             handoff.append(_CommittedPlan(sealed,guard,tid,nonce,identity,_HANDOFF))
     except BaseException as error:
