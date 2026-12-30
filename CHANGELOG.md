@@ -4,6 +4,10 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- PostgreSQL: O.D.I.N. no longer fails to start when a database table is briefly busy during its start-up checks. It now waits and tries again, up to five times.
+
 ## [2.14.0] - 2026-12-28
 
 

@@ -6,14 +6,57 @@ import json
 import os
 import sys
 from pathlib import Path
+from time import sleep
 
-from sqlalchemy.engine import make_url
+from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.exc import DBAPIError
 
 from core.database_config import create_database_engine, database_identity
 from core.db_integrity import DAMAGED, boot_refusal, check_database
 from core.schema import bootstrap_database
+from core.schema.migrator import MigrationError
 from core.schema.postgres_version import UnsupportedPostgresVersion
 from core.filament_evidence_backfill import FilamentEvidenceBackfillError
+
+RETRY_DELAYS = (2, 4, 6, 8)
+MAX_ATTEMPTS = len(RETRY_DELAYS) + 1
+
+
+def _lock_unavailable(error: BaseException | None) -> bool:
+    if isinstance(error, MigrationError) and str(error) == "AMS validation authority busy":
+        return True
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if isinstance(error, DBAPIError):
+            state = getattr(error.orig, "sqlstate", None) or getattr(error.orig, "pgcode", None)
+            if state in ("55P03", "40P01"):
+                return True
+        error = error.__cause__
+    return False
+
+
+def _bootstrap_with_retry(engine: Engine) -> dict[str, object] | None:
+    if engine.dialect.name != "postgresql":
+        return bootstrap_database(engine)
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            return bootstrap_database(engine)
+        except (UnsupportedPostgresVersion, FilamentEvidenceBackfillError):
+            raise
+        except Exception as exc:
+            if not _lock_unavailable(exc):
+                raise
+        # Start the entire check again without reusing an aborted transaction.
+        engine.dispose()
+        if attempt == MAX_ATTEMPTS:
+            break
+        print(f"O.D.I.N. is waiting for the database: a table was busy (attempt {attempt} of {MAX_ATTEMPTS}).",
+              file=sys.stderr, flush=True)
+        sleep(RETRY_DELAYS[attempt - 1])
+    print("O.D.I.N. could not start: the database stayed busy. It will try again on the next restart.",
+          file=sys.stderr, flush=True)
+    return None
 
 
 def _refuse_damaged_sqlite(database_url: str) -> bool:
@@ -50,7 +93,9 @@ def main() -> int:
     evidence_backfill.announce = lambda done, total: print(
         f"ODIN is checking past filament use: {done} of {total} prints.", file=sys.stderr, flush=True)
     try:
-        result = bootstrap_database(engine)
+        result = _bootstrap_with_retry(engine)
+        if result is None:
+            return 1
     except (UnsupportedPostgresVersion, FilamentEvidenceBackfillError) as exc:
         print(str(exc), file=sys.stderr, flush=True)
         cause = exc.__cause__ if isinstance(exc, FilamentEvidenceBackfillError) else None
