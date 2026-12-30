@@ -34,6 +34,7 @@ All notable changes to O.D.I.N. are documented here.
 - Timelapses: capturing a frame slows down much less as a recording grows, so long prints keep closer to the interval you set and hold up other printers' recordings less.
 - Timelapses: deleting a recording is much faster, and the time no longer grows with the square of its length. A long recording can still need more than one try; each try continues where the last one stopped.
 - Timelapses: a farm with many recorded frames (more than about 16,000 in all) can delete recordings again, and recordings longer than about 2,300 frames can be deleted.
+- When a long recording needs more than one step to delete, the Timelapses page now says so and that Retry continues where it stopped. Other delete problems no longer show only an internal code. Deleting a recording while another was being saved could cause an internal error, so ODIN now waits briefly.
 
 ## [2.14.0] - 2026-12-28
 

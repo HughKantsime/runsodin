@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from core.timelapse_removal_facts import removal_facts
 from .timelapse_history import evidence_limit, frame_names, matching_filenames, overlaps_any
 from .timelapse_removal import confirmation, saved_root, bind_plan, pins, release_refused, restore_pins
-from core.timelapse_media_lock import acquire_media_guard
+from core.timelapse_media_lock import MediaGuardBusy, MediaGuardUnavailable, acquire_media_guard
 from core.timelapse_media_errors import RecordingConflict
 from core.timelapse_manifest import ManifestUnavailable
 from .timelapse_recovery import record, leftover, attention_changed
@@ -345,8 +345,11 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
  if release and (_evidence is None or principal['id']<=0):_refuse('unknown_authority')
  pending=(leftovers.c.version_nonce==expected_nonce)&(leftovers.c.state=='attention')
  sealed=None
+ wait = _budget.media_wait_seconds if _budget else 0
  try:
-  with acquire_media_guard(root,tid) as guard,_root(root) as (root_fd,identity):
+  if wait: _budget.check()
+  with acquire_media_guard(root,tid,wait_seconds=wait,
+                           wait_deadline=_budget.deadline if wait else None) as guard,_root(root) as (root_fd,identity):
    with Session(engine) as db:
     from modules.archives.timelapse_snapshot_graph import fence_graph_scope
     graph_scope=fence_graph_scope(db,guard,identity,preparation=True,retirement_proofs=True)
@@ -433,6 +436,7 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
      else:bind_plan(db,confirmed,expected_nonce,plan)
     if sealed and not files:
      db.commit()
+     if retry and _budget: _budget.progress_committed = True
      return PreparedRetirement(expected_nonce,'pending',False)
     if files:
      record(db,'released',files,tid,expected_nonce,principal['id'])
@@ -481,6 +485,7 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
     else:
      log_audit(db,'retirement_prepare','timelapse',tid,{'operation_id':expected_nonce,'actor_id':principal['id'],'lifetime_nonce':inv['lifetime']})
     check_deadline(deadline);db.commit()
+    if _budget: _budget.progress_committed = True
     return PreparedRetirement(expected_nonce,'pending',True)
  except RetirementUnavailable as error:
   if (error.reason=='removal_unverified' and sealed and sealed['confirmation']
@@ -489,6 +494,15 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
    with Session(engine) as db:
     release_refused(db,sealed)
     db.commit()
+  raise
+ except MediaGuardUnavailable as error:
+  if not wait: _refuse('phase_uncertain')
+  if not isinstance(error, MediaGuardBusy):
+   # The guard also rejects unsafe roots. Preserve that refusal without retrying the lock.
+   try:
+    with _root(root): pass
+   except (ManifestUnavailable, OSError):
+    _refuse('phase_uncertain')
   raise
  except Exception as error:_refuse(getattr(error,'reason','phase_uncertain'))
 

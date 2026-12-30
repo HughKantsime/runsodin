@@ -232,10 +232,11 @@ def delete_timelapse(timelapse_id:int,request:Request,release:bool=False,db:Sess
     if len(request.headers.getlist('if-match'))!=1:raise HTTPException(400,'Invalid lifetime If-Match')
     if not re.fullmatch(r'"[A-Za-z0-9_-]{1,64}"',value):raise HTTPException(400,'Invalid lifetime If-Match')
     nonce=value[1:-1]
+    budget = None
     try:
         provider=require_timelapse_media_provider()
         evidence=selected_evidence(request,db,current_user,provider=provider,purpose='retire')
-        engine=db.get_bind();db.rollback();db.close();budget=VerificationBudget()
+        engine=db.get_bind();db.rollback();db.close();budget=VerificationBudget(media_wait_seconds=2)
         try:
             provider.sealed_lifetime_receipt(engine,evidence,operation_id=nonce,original_id=timelapse_id)
             return timelapse_leftovers.deletion_response(engine,nonce,release)
@@ -250,7 +251,18 @@ def delete_timelapse(timelapse_id:int,request:Request,release:bool=False,db:Sess
         paths=', '.join(item['relative_path'] for item in error.files)
         raise HTTPException(409,detail={'reason':error.reason,'leftovers':error.files,
             'message':f'ODIN cannot verify these files and will leave them alone: {paths}. You can release the recording.'}) from None
-    except RetirementUnavailable as error:raise HTTPException(503,detail=timelapse_leftovers.deletion_refusal(error.reason)) from None
+    except MediaGuardBusy:
+        return _recording_busy()
+    except MediaGuardUnavailable:
+        raise HTTPException(503, detail=timelapse_leftovers.deletion_refusal('phase_uncertain')) from None
+    except RetirementUnavailable as error:
+        if (error.reason == 'manifest_limit' and budget is not None
+                and budget.progress_committed and budget.time_spent()):
+            retry = OdinError(ErrorCode.timelapse_delete_continues,
+                              'ODIN needs more time to delete this recording. Try again to continue where it stopped.',
+                              status=503)
+            return JSONResponse(retry.to_envelope(), status_code=retry.status, headers={'Retry-After': '1'})
+        raise HTTPException(503, detail=timelapse_leftovers.deletion_refusal(error.reason)) from None
 
 
 def _check_ffmpeg() -> bool:

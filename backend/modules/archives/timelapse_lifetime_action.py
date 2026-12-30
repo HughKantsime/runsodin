@@ -227,6 +227,8 @@ def _transaction(engine,evidence,tid,nonce,identity,expected=None,*,guard,handof
         _expire_action_lease(db,lease);committing=True
         db.commit()
         if handoff is not None:
+            if budget is not None:
+                budget.progress_committed = True
             if handoff:_refuse('phase_uncertain')
             handoff.append(_CommittedPlan(sealed,guard,tid,nonce,identity,_HANDOFF))
     except BaseException as error:
@@ -624,7 +626,8 @@ def retire_sealed_lifetime(engine,root,tid,evidence,*,expected_nonce,budget=None
     if type(evidence) is not ActionCredential or evidence.purpose!='retire':_refuse('unknown_authority')
     from core.timelapse_request_budget import VerificationBudget
     budget=budget or VerificationBudget();budget.check()
-    with acquire_media_guard(root,tid) as guard,_root(root) as (root_fd,identity):
+    with acquire_media_guard(root,tid,wait_seconds=budget.media_wait_seconds,
+                             wait_deadline=budget.deadline) as guard,_root(root) as (root_fd,identity):
         guard.assert_root_identity(identity)
         plan=_refresh(engine,evidence,tid,expected_nonce,identity,guard=guard,budget=budget)
         handoff=[]
@@ -697,7 +700,9 @@ def retire_sealed_lifetime(engine,root,tid,evidence,*,expected_nonce,budget=None
             def check_time():
                 # Leave room for the fenced reload and commit. Never start
                 # another batch with only the end of the allowance left.
-                if _nearly_spent(budget):_refuse('manifest_limit')
+                if _nearly_spent(budget):
+                    budget.batch_time_spent = True
+                    _refuse('manifest_limit')
 
             ordered=sorted(physical,key=lambda r:(r['kind']=='directory',-r['relative_path'].count('/'),r['object_index']))
             movement=_indexed(plan,'moves')

@@ -1,5 +1,10 @@
 """Real stateless Archives adapter; original helpers own authority, transactions and FDs."""
 
+import logging
+
+logger = logging.getLogger(__name__)
+
+
 class TimelapseMediaService:
     def capture_action_credential(self,request,db,credential,*,kind,carrier,purpose,selected):
         from modules.archives.timelapse_action_authority import capture_action_credential
@@ -30,14 +35,16 @@ class TimelapseMediaService:
 
     def retire_sealed_lifetime(self,engine,root,tid,evidence,*,expected_nonce,budget):
         from modules.archives.timelapse_lifetime_action import retire_sealed_lifetime
+        from core.timelapse_manifest import ManifestUnavailable
         from core.timelapse_staging_fs import StagingFilesystemUnavailable
         from core.timelapse_media_errors import RetirementUnavailable
         try:
             receipt = retire_sealed_lifetime(engine,root,tid,evidence,expected_nonce=expected_nonce,budget=budget)
-        except StagingFilesystemUnavailable as error:
-            if error.reason != 'removal_unverified':
-                raise
-            raise RetirementUnavailable(error.reason) from None
+        except (StagingFilesystemUnavailable, ManifestUnavailable) as error:
+            reason = getattr(error, 'reason', 'removal_unverified')
+            if reason != 'removal_unverified':
+                logger.warning('Timelapse retirement refused: %s (%s)', type(error).__name__, reason)
+            raise RetirementUnavailable(reason) from None
         from .timelapse_posters import remove_poster
         remove_poster(expected_nonce)
         return receipt

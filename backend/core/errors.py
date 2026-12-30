@@ -67,6 +67,7 @@ class ErrorCode(str, Enum):
     validation_failed = "validation_failed"
     feature_disabled = "feature_disabled"
     training_required = "training_required"
+    timelapse_delete_continues = "timelapse_delete_continues"
 
     # Running-print object controls
     invalid_request = "invalid_request"
@@ -109,6 +110,7 @@ class ErrorCode(str, Enum):
 # Codes where a client should retry after a brief backoff.
 _RETRIABLE_CODES: set[ErrorCode] = {
     ErrorCode.upstream_unavailable,
+    ErrorCode.timelapse_delete_continues,
     ErrorCode.rate_limited,
     ErrorCode.internal_error,
 }

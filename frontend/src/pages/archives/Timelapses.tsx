@@ -54,6 +54,18 @@ function RecordingPicture({ row }: { row: Timelapse }) {
       onError={() => setFailed(true)} />
   </div>
 }
+function deletionMessage(detail: string | undefined, status: number | undefined, t: Translate) {
+  if (detail === 'The recording is busy. Please try again.') return t('tl.busy')
+  const prefix = 'Timelapse retirement refused: '
+  if (detail?.startsWith(prefix)) return t('tl.delete_refused', { code: detail.slice(prefix.length) })
+  if (status && status >= 500) {
+    if (detail === 'ODIN could not verify the recording files. Check their contents and permissions before retrying.') {
+      return t('tl.removal_unverified')
+    }
+    return t('tl.delete_error')
+  }
+  return detail || t('tl.delete_error')
+}
 type Selection = { row: Timelapse; etag: string; owner: string; epoch: number }
 export default function Timelapses() {
   const { t, formatLocale } = useTranslation()
@@ -124,16 +136,20 @@ export default function Timelapses() {
       retire(); await client.invalidateQueries({ queryKey: ['timelapses', owner] })
     } catch (err: any) {
       if (!current() || epoch !== generation.current || abort.signal.aborted) return
-      if (err?.status === 409) {
+      const interrupted = !chosen.row.needs_attention && err?.status >= 500 &&
+        err.detail === 'The recordings folder changed after deletion started. This deletion cannot resume on the new copy.'
+      if (err?.status === 409 || interrupted) {
         retire()
-        setError(t('tl.files_changed'))
+        setError(interrupted ? t('tl.removal_interrupted') : t('tl.files_changed'))
         await client.invalidateQueries({ queryKey: ['timelapses', owner] })
       } else if (err?.status === 412) {
         setConfirm(false); setSelection(null)
         setError(t('tl.reconfirm'))
         await client.invalidateQueries({ queryKey: ['timelapses', owner] })
+      } else if (err?.code === 'timelapse_delete_continues') {
+        setError(t('tl.delete_continues', { retry: retryLabel }))
       } else if (chosen.row.needs_attention) setError(t('tl.release_error'))
-      else setError(t('tl.delete_retry', { message: requestMessage(err, t) || t('tl.delete_error') }))
+      else setError(deletionMessage(err?.detail, err?.status, t))
     } finally { if (current() && epoch === generation.current) { pendingRef.current = false; setPending(false) } }
   }
   async function retryVideo(row: Timelapse) {
@@ -222,6 +238,9 @@ export default function Timelapses() {
   const items = rows.data?.timelapses || [], total = rows.data?.total || 0
   const active = selection?.owner === owner && selection.epoch === generation.current ? selection : null
   const releasing = !!active?.row.needs_attention
+  const retryLabel = releasing ? t('tl.retry_release') : t('tl.retry_delete')
+  const dialogOpen = confirm && !!active && !(phone && releasing)
+  const alert = error && <PageState kind="error" role="alert" className="mb-4 [overflow-wrap:anywhere]">{error}</PageState>
   return <div className="p-4 md:p-6 space-y-4">
     <Link to="/cameras">{t('tl.back')}</Link><h1 className="text-xl flex items-center gap-2"><Film />{t('nav.timelapses')}</h1>
     <p className="text-sm text-[var(--brand-text-muted)]" data-testid="page-purpose">{t('tl.purpose')}</p>
@@ -231,7 +250,7 @@ export default function Timelapses() {
       <select className="max-w-full" aria-label={t('tl.status_filter')} value={status} onChange={e => { retire(); setStatus(e.target.value); setOffset(0) }}><option value="">{t('edu.all_statuses')}</option>{['ready', 'capturing', 'encoding', 'failed', 'deleting'].map(value => <option key={value} value={value}>{statusLabel(value, t)}</option>)}</select></div>
     {rows.isLoading && <p>{t('tl.loading')}</p>}{rows.isError && <PageState kind="error" role="alert">{t('tl.list_error')} <button onClick={() => rows.refetch()}>{t('tl.retry_list')}</button></PageState>}
     {printerRows.isError && <PageState kind="error" role="alert">{t('tl.filter_error')} <button onClick={() => printerRows.refetch()}>{t('tl.retry_filters')}</button></PageState>}
-    {error && <PageState kind="error" role="alert">{error}</PageState>}
+    {!dialogOpen && alert}
     {!rows.isLoading && !rows.isError && !items.length && <p>{t('tl.empty')}</p>}
     <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">{items.map(row => <article key={row.id} className="border rounded-lg p-4 space-y-2 [overflow-wrap:anywhere]">
       {row.has_poster && <RecordingPicture key={row.poster_version} row={row} />}
@@ -255,14 +274,15 @@ export default function Timelapses() {
     <div className="flex gap-4"><button disabled={!offset} onClick={() => { retire(); setOffset(Math.max(0, offset - limit)) }}>{t('common.previous')}</button><span>{t('vis.page', { page: displayNumber(Math.floor(offset / limit) + 1, t), total: displayNumber(Math.max(1, Math.ceil(total / limit)), t) })}</span><button disabled={offset + limit >= total} onClick={() => { retire(); setOffset(offset + limit) }}>{t('common.next')}</button></div>
     {playing?.owner === owner && playing.epoch === generation.current && <section aria-label={t('tl.player')}><button onClick={retire}>{t('tl.close_player')}</button><video key={`${owner}:${playing.row.id}:${playing.epoch}`} controls autoPlay src={timelapses.streamUrl(playing.row.id, archiveTag(playing.row))} onError={() => playbackError(playing)} /><button onClick={() => play(playing.row)}>{t('tl.retry_play')}</button></section>}
     <TimelapseEditor row={editing?.owner === owner ? editing.row : null} onClose={() => setEditing(null)} onComplete={() => { if (current()) client.invalidateQueries({ queryKey: ['timelapses', owner] }) }} />
-    <ConfirmModal open={confirm && !!active && !(phone && releasing)} pending={pending}
+    <ConfirmModal open={dialogOpen} pending={pending}
       title={releasing ? t('tl.release_title') : t('tl.delete_title')}
       message={releasing ? t('tl.release_warning') : t('tl.delete_warning')}
-      confirmText={releasing ? t('tl.confirm_release') : t('tl.confirm_delete')} onConfirm={remove} onCancel={retire}>
+      confirmText={error ? retryLabel : releasing ? t('tl.confirm_release') : t('tl.confirm_delete')}
+      onConfirm={remove} onCancel={() => { retire(); setError('') }}>
+      {alert}
       {releasing && <ul className="mb-4 max-h-48 overflow-auto text-sm [overflow-wrap:anywhere]">
         {active?.row.leftovers?.map(file => <li key={file.relative_path}>{file.relative_path}{file.reason === 'missing' ? t('tl.missing') : ''}</li>)}
       </ul>}
     </ConfirmModal>
-    {active && !(phone && releasing) && !pending && error && <button data-foundry-ui={foundry ? 'button' : undefined} data-foundry-variant={foundry ? 'danger' : undefined} onClick={remove}>{releasing ? t('tl.retry_release') : t('tl.retry_delete')}</button>}
   </div>
 }
