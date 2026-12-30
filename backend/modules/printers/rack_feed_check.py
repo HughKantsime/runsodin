@@ -123,8 +123,9 @@ def _track_layer(monitor, raw, active_name):
     """Remember the layer before activation, even when PREPARE precedes the attempt."""
     if active_name != getattr(monitor, '_rack_feed_active', None):
         monitor._rack_feed_active = active_name
-        monitor._rack_feed_carried = getattr(monitor, '_rack_feed_last_layer', None)
-        monitor._rack_feed_layer_changed = False
+        if active_name is not None:   # the end of a print keeps its values: a late finding still logs them
+            monitor._rack_feed_carried = getattr(monitor, '_rack_feed_last_layer', None)
+            monitor._rack_feed_layer_changed = False
     layer = raw.get('layer_num')
     if type(layer) is int and layer >= 0:
         monitor._rack_feed_last_layer = layer
@@ -316,12 +317,14 @@ def check(printer_id, previous, values, subtask, *, begun=False, ended=False, ca
             return False   # the end of the print before this send
         if not ended and not record.get('alerted') and 'reported' not in record:
             if _judge(record, previous, values, begun):
+                if 'reported' in record:
+                    record['carried_layer'] = carried_layer   # a retried delivery logs the same facts
                 _save(conn, printer_id, record)
         if 'reported' not in record or record.get('alerted'):
             if ended:
                 _remove(conn, printer_id)
             return False
-    _alert(engine, printer_id, record, remove=ended, carried_layer=carried_layer)
+    _alert(engine, printer_id, record, remove=ended)
     return True
 
 
@@ -340,7 +343,7 @@ def close(printer_id, job_id):
     return True
 
 
-def _alert(engine, printer_id, found, *, remove=False, carried_layer=None):
+def _alert(engine, printer_id, found, *, remove=False):
     """The alert consumes the finding in its own transaction: a failed delivery is retried
     by the next report, a delivered one is never repeated for this job. Every step holds
     the row lock and acts only on the record of the same job and print name."""
@@ -351,7 +354,7 @@ def _alert(engine, printer_id, found, *, remove=False, carried_layer=None):
         log.warning('Rack feed mismatch printer=%s job=%s reported=%s expected=%s '
                     'baseline=%s changed=%s begun=%s carried_layer=%s',
                     printer_id, job, found['reported'], metadata['expected_sources'], found['baseline'],
-                    found['changed'], found.get('begun', False), carried_layer)
+                    found['changed'], found.get('begun', False), found.get('carried_layer'))
     with engine.begin() as conn:
         record = _locked(conn, printer_id)
         if not _same(record, job, subtask):

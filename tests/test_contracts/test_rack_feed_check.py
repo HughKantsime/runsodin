@@ -527,6 +527,41 @@ def test_feed_warning_identifies_the_staged_mismatch_once(rack, caplog, previous
 
 
 @both_databases
+@pytest.mark.parametrize('delivery', ['closed', 'ended'])
+def test_late_delivery_logs_the_layer_carried_into_this_print(rack, caplog, delivery):
+    monitor = rack.monitor()
+    see(monitor, report(POSITION_9, state='FINISH', subtask='earlier', layer=65))
+    feed.record_send(9, 81, REMOTE, [3])
+    see(monitor, report(POSITION_9, state='PREPARE', layer=0))
+    rack.failures.append(RuntimeError('delivery unavailable'))
+    see(monitor, report(POSITION_9, layer=1))
+    assert rack.alerts == [] and rack.record()['reported'] == POSITION_9
+    if delivery == 'closed':
+        feed.close(9, 81)
+    else:
+        see(monitor, report(POSITION_9, state='FINISH'))
+    assert len(rack.alerts) == 1
+    warning, = [r.getMessage() for r in caplog.records if r.getMessage().startswith('Rack feed mismatch')]
+    assert warning.endswith('carried_layer=65')
+
+
+@both_databases
+def test_reprint_under_the_same_name_ignores_the_last_layer_of_the_first(rack):
+    monitor = rack.monitor()
+    feed.record_send(9, 80, REMOTE, [8])
+    see(monitor, report(POSITION_9, state='PREPARE', layer=0))
+    see(monitor, report(POSITION_9, layer=65))
+    see(monitor, report(POSITION_9, state='FINISH'))
+    assert rack.alerts == []
+    feed.record_send(9, 81, REMOTE, [3])
+    see(monitor, report(POSITION_9, layer=65))
+    assert rack.alerts == [] and 'begun' not in rack.record()
+    see(monitor, report(POSITION_4, layer=0))
+    see(monitor, {'gcode_state': 'RUNNING', 'layer_num': 1})
+    assert rack.alerts == [] and rack.record()['begun'] is True
+
+
+@both_databases
 def test_wrong_tool_that_never_changes_alerts_once_printing_has_begun(rack):
     # The job was sent to position 8; the printer keeps feeding from the tool mounted before.
     monitor = rack.monitor()
