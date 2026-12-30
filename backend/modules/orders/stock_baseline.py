@@ -49,9 +49,11 @@ def posted_outputs(db, owner, row):
     return [o for o in json.loads(raw)['outputs'] if o.get('send_quantity', o['accepted']) > 0]
 
 
-def versions(db, owner, row, doc):
-    return {str(o['product_id']): version(doc['mappings'].get(str(o['product_id'])))
-            for o in posted_outputs(db, owner, row)}
+def compare_versions(db, owner, row, doc):
+    outputs = posted_outputs(db, owner, row)
+    current = {str(o['product_id']): version(doc['mappings'].get(str(o['product_id']))) for o in outputs}
+    matches = all(o.get('baseline_version') == current[str(o['product_id'])] for o in outputs)
+    return current, matches
 
 
 def barrier(db, owner, row, doc):
@@ -59,9 +61,8 @@ def barrier(db, owner, row, doc):
     # possible after baseline/credential changes; there is never a second write.
     if row['state'] != 'prepared':
         return
-    outputs = posted_outputs(db, owner, row)
-    current = versions(db, owner, row, doc)
-    if all(o.get('baseline_version') == current[str(o['product_id'])] for o in outputs):
+    current, matches = compare_versions(db, owner, row, doc)
+    if matches:
         return
     reviews = db.execute(select(AuditLog.details).where(
         AuditLog.action == 'square.baseline_review',
@@ -116,7 +117,7 @@ def set_baseline(db, user, product_id, data):
                 raise HTTPException(409, 'Reconcile unknown additions before setting this baseline')
             pending.append(row['id'])
     if check_square and pending:
-        raise HTTPException(409, 'Send or settle the prepared stock additions for this product before changing its starting count.')
+        raise HTTPException(409, 'Send the prepared stock additions for this product, or review the ones waiting for a starting-count review, before changing its starting count.')
     if attribution:
         user = fresh_setup_actor(db, user)
         attribution = setup_audit(user, data.approval_note)
@@ -181,11 +182,13 @@ def review(db, user, addition_id, data):
     # Validates destination and saved request, but deliberately skips the barrier
     # being resolved. No remote reads are needed for a cutover attestation.
     recovery.snapshot(db, owner, row, enforce_barrier=False)
-    current = versions(db, owner, row, doc)
-    answers = data.answers
+    current, matches = compare_versions(db, owner, row, doc)
+    answers = dict.fromkeys(current, data.answer) if data.answer is not None else data.answers
     if set(answers) != set(current) or len(set(answers.values())) != 1:
         raise HTTPException(409, 'baseline_review: attest the same answer for every posted product; mixed answers cannot split this request')
     answer = next(iter(answers.values()))
+    if answer == 'counted' and matches:
+        raise HTTPException(409, 'This addition does not need a starting-count review.')
     changed = db.execute(update(batches.additions).where(batches.additions.c.owner == owner,
         batches.additions.c.id == addition_id, batches.additions.c.state == 'prepared',
         batches.additions.c.attempts == 0).values(

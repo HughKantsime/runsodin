@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Square: when a prepared stock addition waits because the product's starting count was set or changed, an administrator can answer on the Products page whether those pieces were already in the count: withdraw the addition, or keep it to send. Assemblies that were already waiting can be released the same way.
 - Square: an administrator can set or change a mapped product's starting count from the Square inventory panel on the Products page. ODIN reads the live count from Square and uses it.
 - Printers: when a print start on a printer is unresolved, administrators now see a note on the printer card with a link to its Dispatch recovery panel. Before, the note was only on the job in Jobs.
 - Archives: when a roll ran out and another roll finished the print, 'Another roll took over' moves the missing filament to that roll, so both balances are right. O.D.I.N. suggests rolls whose AMS reading fell during the print.
@@ -53,6 +54,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Square: stock from an assembly finished after its product's starting count was set could not be sent. ODIN asked for a review that no screen offered. Such assemblies are now ready to send.
 - Settings > Vigil AI: a detection model that has been verified now stays "ready" during a print. Before, its reported readiness dropped back to "loaded; inference not yet verified" after every once-a-minute recheck until the next frame was analysed.
 - Alerts raised by a printer monitor or the camera watcher (printer errors, finished and failed prints, camera detections) now reach open pages at once and are sent to MQTT republish when it is switched on. Before, only alerts raised by an action in the web app did.
 - Printer monitors no longer write to the database when a printer reports nothing new (model, filament slots, print progress, offline state), which lowers the load on slow disks.

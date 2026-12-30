@@ -29,6 +29,8 @@ import AutomationHooks from '../components/admin/AutomationHooks'
 import TraceabilityPanel from '../components/jobs/TraceabilityPanel'
 import { traceability } from '../api/traceability'
 import SerialNumberSettings from '../components/jobs/SerialNumberSettings'
+import ReviewStockAddition from '../components/orders/ReviewStockAddition'
+import { square } from '../api/square'
 import PackByScan from '../components/orders/PackByScan'
 import type { OrderItem } from '../types/order'
 import SerialLookup from '../pages/jobs/SerialLookup'
@@ -330,6 +332,26 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each(['classic', 'foundry', 'fjord'])('fits a starting-count review on a %s phone', async family => {
+    document.documentElement.dataset.themeFamily = family
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 639px)' }))
+    vi.spyOn(square, 'status').mockResolvedValue({ connected: true, revision: 'r', mappings: [] })
+    const page = await browser.newPage({ viewport: { width: 360, height: 640 }, hasTouch: true })
+    try {
+      const view = mount(<ReviewStockAddition id="addition" close={noop} saved={noop}
+        outputs={[{ product_id: 1, product_name: 'LongName'.repeat(25), kind: 'main', expected: 3, accepted: 3, rejected: 0 }]}/>)
+      await screen.findByText('No starting count yet')
+      fireEvent.click(screen.getByLabelText(/^Already counted/))
+      await page.route('**/*', route => route.abort())
+      await page.setContent(`<!doctype html><html data-theme-family="${family}"><style>${css}</style><body>${view.container.innerHTML}</body></html>`)
+      const dialog = page.getByRole('dialog')
+      expect(await dialog.getByRole('radio').count()).toBe(2)
+      expect(await dialog.getByRole('button', { name: 'Withdraw' }).isEnabled()).toBe(true)
+      expect(await dialog.evaluate(el => [...el.querySelectorAll('form, fieldset, button')].every(
+        node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().right <= innerWidth))).toBe(true)
+    } finally { vi.unstubAllGlobals(); await page.close() }
+  })
 
   it.each(['classic', 'foundry'])('fits plate plans with a long object name and file picker on a %s phone', async family => {
     document.documentElement.dataset.themeFamily = family

@@ -3,14 +3,19 @@ import json
 from datetime import datetime, timezone
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.models import AuditLog, SystemConfig
 from modules.orders import batch_production as batches, square_store as store
 from modules.orders.square_client import ITAR_REFUSAL, SquareReader
+from modules.orders import stock_recovery as recovery
+from tests.test_contracts.test_batch_acceptance import batch
 from tests.test_contracts.test_education_review_workflow import review_db as sqlite_db
-from tests.test_contracts.test_square_delivery import http
+from tests.test_contracts.test_finishing_workflow import bom, component, finish_body
+from tests.test_contracts.test_square_delivery import http, prepared
+from tests.test_contracts.test_square_stock_release import baseline
 from tests.test_contracts.test_square_readonly_workflow import mapped, shop
 from tests.test_contracts.test_square_setup_delegation import authenticate, path, payload, setup_policy
 from tests.test_contracts.test_square_setup_rulings import saved
@@ -168,9 +173,70 @@ def test_starting_count_pending_additions(shop):
     add('first', 101, 'prepared')
     result = check(shop, status)
     assert result.status_code == 409
-    assert result.json()['detail'] == 'Send or settle the prepared stock additions for this product before changing its starting count.'
+    assert result.json()['detail'] == 'Send the prepared stock additions for this product, or review the ones waiting for a starting-count review, before changing its starting count.'
     add('second', 101, 'unknown')
     result = check(shop, status)
     assert result.status_code == 409
     assert result.json()['detail'] == 'Reconcile unknown additions before setting this baseline'
     assert saved(shop) == before
+
+
+@pytest.mark.parametrize('at', ['2020-01-01T00:00:00Z', '2030-01-01T00:00:00Z', '2099-01-01T00:00:00Z'])
+def test_assembly_starting_count(batch, monkeypatch, at):
+    assert baseline(batch, at).status_code == 200
+    count = batch[-1]['mappings'][0]['stock_baseline']
+    preview = bom(batch)
+    payload = finish_body(batch, component(batch).json(), preview)
+    monkeypatch.setattr(batches, 'now', lambda: '2030-01-01T00:00:00Z')
+    result = batch[0].post('/products/production/finishing', json=payload)
+    assert result.status_code == 200
+    output, = result.json()['outputs']
+    row = batch[3].execute(select(batches.additions)).mappings().one()
+    if at < result.json()['occurred_at']:
+        assert output['baseline_version'] == count['version']
+        assert output['stock_baseline'] == count
+        recovery.snapshot(batch[3], 1, row)
+    else:
+        assert 'baseline_version' not in output and 'stock_baseline' not in output
+        with pytest.raises(HTTPException) as error:
+            recovery.snapshot(batch[3], 1, row)
+        assert (error.value.status_code, error.value.detail) == (409, 'baseline_review')
+    assert baseline(batch, quantity=400).status_code == 200
+    assert batch[0].post('/products/production/finishing', json=payload).json() == result.json()
+
+
+def test_single_answer_review(batch):
+    client, user, calls, db, *_ = batch
+    row = prepared(batch)
+    assert baseline(batch).status_code == 200
+    assert recovery.check(db, user, row['id'])['message'] == 'baseline_review'
+    url = f"/products/batches/additions/{row['id']}/baseline-review"
+    revision = batch[-1]['revision']
+    for fields in [{}, {'answer': None}, {'answer': 'counted', 'answers': None},
+                   {'answer': 'counted', 'answers': {'101': 'counted'}}]:
+        response = client.post(url, json={'revision': revision, **fields})
+        assert response.status_code == 422
+        assert response.json()['detail'] == 'Invalid Square request. Check the required fields.'
+    calls.clear()
+    kept = client.post(url, json={'revision': revision, 'answer': 'not_counted'})
+    assert kept.status_code == 200 and kept.json()['readiness'] == 'reviewed'
+    recovery.snapshot(db, 1, row)
+    withdrawn = client.post(url, json={'revision': client.get('/products/square').json()['revision'], 'answer': 'counted'})
+    assert withdrawn.status_code == 200 and withdrawn.json()['state'] == 'withdrawn_baseline'
+    assert not calls
+
+
+@pytest.mark.parametrize('with_count', [False, True])
+def test_refuse_unneeded_withdrawal(batch, with_count):
+    client, _, _, db, *_ = batch
+    if with_count:
+        assert baseline(batch, '2020-01-01T00:00:00Z').status_code == 200
+    row = prepared(batch)
+    url = f"/products/batches/additions/{row['id']}/baseline-review"
+    revision = batch[-1]['revision']
+    result = client.post(url, json={'revision': revision, 'answers': {'101': 'counted'}})
+    assert result.status_code == 409
+    assert result.json()['detail'] == 'This addition does not need a starting-count review.'
+    assert recovery.operation(db, 1, row['id']) == row
+    assert db.execute(select(AuditLog).where(AuditLog.action == 'square.baseline_review')).first() is None
+    assert client.post(url, json={'revision': revision, 'answer': 'not_counted'}).status_code == 200
