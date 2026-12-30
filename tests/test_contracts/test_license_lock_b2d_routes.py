@@ -184,23 +184,24 @@ def test_t1_disabled_baseline(review_db, monkeypatch, tier_license):
     tier_license('enterprise', max_printers=1)
     db = review_db
     client, calls, actor = setup_routes(db, monkeypatch)
-    assert POST027_MIGRATIONS[-15][0] == 'python:105-pctg'
-    assert POST027_MIGRATIONS[-14][0] == 'python:106-printer-availability'
-    assert POST027_MIGRATIONS[-13][0] == 'python:107-plug-energy-source'
-    assert POST027_MIGRATIONS[-12][0] == 'python:108-system-alert-type'
-    assert POST027_MIGRATIONS[-11][0] == 'python:109-printer-pause-log'
-    assert POST027_MIGRATIONS[-10][0] == 'python:110-slot-reports'
-    assert POST027_MIGRATIONS[-9][0] == 'python:111-traceability-fields'
-    assert POST027_MIGRATIONS[-8][0] == 'python:112-filament-corrections'
-    assert POST027_MIGRATIONS[-7][0] == 'python:113-plate-plans'
-    assert POST027_MIGRATIONS[-6][0] == 'python:114-ams-evidence-v2'
-    assert POST027_MIGRATIONS[-5][0] == 'python:115-drop-folders'
-    assert POST027_MIGRATIONS[-4][0] == 'python:116-job-name-match'
-    assert POST027_MIGRATIONS[-3][0] == 'python:117-restricted-print-names'
-    assert POST027_MIGRATIONS[-2][0] == 'python:118-power-circuits'
-    assert POST027_MIGRATIONS[-1][0] == 'python:119-printer-connection-issue'
+    assert POST027_MIGRATIONS[-16][0] == 'python:105-pctg'
+    assert POST027_MIGRATIONS[-15][0] == 'python:106-printer-availability'
+    assert POST027_MIGRATIONS[-14][0] == 'python:107-plug-energy-source'
+    assert POST027_MIGRATIONS[-13][0] == 'python:108-system-alert-type'
+    assert POST027_MIGRATIONS[-12][0] == 'python:109-printer-pause-log'
+    assert POST027_MIGRATIONS[-11][0] == 'python:110-slot-reports'
+    assert POST027_MIGRATIONS[-10][0] == 'python:111-traceability-fields'
+    assert POST027_MIGRATIONS[-9][0] == 'python:112-filament-corrections'
+    assert POST027_MIGRATIONS[-8][0] == 'python:113-plate-plans'
+    assert POST027_MIGRATIONS[-7][0] == 'python:114-ams-evidence-v2'
+    assert POST027_MIGRATIONS[-6][0] == 'python:115-drop-folders'
+    assert POST027_MIGRATIONS[-5][0] == 'python:116-job-name-match'
+    assert POST027_MIGRATIONS[-4][0] == 'python:117-restricted-print-names'
+    assert POST027_MIGRATIONS[-3][0] == 'python:118-power-circuits'
+    assert POST027_MIGRATIONS[-2][0] == 'python:119-printer-connection-issue'
+    assert POST027_MIGRATIONS[-1][0] == 'python:120-plug-wake-failed'
     fingerprint = schema_fingerprint(db.connection())
-    assert fingerprint == '2a34da752b1850b20aa72b2723a32eea234da23bb0c330ac23fd7eb6691bb7e3'
+    assert fingerprint == '40d5369c3bbc1b2c20fc54165cc24f35ce2fb277d2aac71dc37c0e898975a64c'
     db.rollback()
     for name in (*READS, 'plate-cleared', *COMMANDS):
         if name == 'camera/rediscover':

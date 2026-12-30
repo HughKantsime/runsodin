@@ -14,6 +14,8 @@ from typing import Literal
 import requests
 from requests.auth import HTTPDigestAuth
 
+from modules.printers.dispatch_acquisition import no_answer
+
 _MAX_STATUS_BYTES = 65536
 
 
@@ -136,6 +138,10 @@ def fresh_http_status_is_idle(creds: dict, deadline: float) -> bool:
                         return False
                 payload = json.loads(body)
                 return time.monotonic() < deadline and raw_status_is_idle(protocol, payload)
+    except requests.exceptions.SSLError:
+        return False
+    except (requests.Timeout, requests.ConnectionError, TimeoutError, ConnectionError):
+        return no_answer()
     except Exception:
         # Do not expose configured credentials, network errors or device bodies.
         return False
@@ -149,6 +155,7 @@ def fresh_sdcp_status_is_idle(creds: dict, deadline: float) -> bool:
     explicit integer states say idle (CurrentStatus 0 and PrintInfo.Status 0). A finished-but-not-reset
     print, an unknown state, a mismatched board, silence or any error is not idle. The WebSocket
     connects to the policy-validated IP literal (device_connect_ip)."""
+    import websocket
     conn = None
     try:
         host, port, mainboard = creds.get('ip'), creds.get('port', 3030), creds.get('api_key')
@@ -159,7 +166,6 @@ def fresh_sdcp_status_is_idle(creds: dict, deadline: float) -> bool:
         if ':' not in host and re.fullmatch(r'[A-Za-z0-9_.-]+', host) is None:
             return False
         import uuid
-        import websocket
         from core.webhook_utils import device_connect_ip
         from modules.printers.adapters.elegoo import SDCPCommand, sdcp_request_frame
         from modules.printers.sdcp_websocket import connection_options
@@ -174,9 +180,11 @@ def fresh_sdcp_status_is_idle(creds: dict, deadline: float) -> bool:
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                return False
+                return no_answer()
             conn.settimeout(remaining)
             message = conn.recv()
+            if message == "":  # websocket-client returns an empty string for a close frame.
+                return no_answer()
             if len(message) > _MAX_STATUS_BYTES:
                 return False
             frame = json.loads(message)
@@ -198,6 +206,10 @@ def fresh_sdcp_status_is_idle(creds: dict, deadline: float) -> bool:
             # Monitoring defaults are not affirmative evidence that a printer is idle.
             return (time.monotonic() < deadline and type(current) is int and current == 0
                     and type(print_state) is int and print_state == 0)
+    except (websocket.WebSocketTimeoutException, websocket.WebSocketConnectionClosedException):
+        return no_answer()
+    except OSError as exc:
+        return no_answer(exc)
     except Exception:
         return False
     finally:

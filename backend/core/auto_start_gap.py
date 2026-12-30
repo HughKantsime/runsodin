@@ -52,7 +52,7 @@ def marker_key(printer_id):
     return f"{MARKER_PREFIX}{printer_id}"
 
 
-def mark_deferred(conn, printer_id, job_id=None, *, after_plate_clear=False, idle_start=False):
+def mark_deferred(conn, printer_id, job_id=None, *, after_plate_clear=False, idle_start=False, wake=None):
     # updated_at is the FIRST deferral, including time spent waiting for quiet hours.
     # Keep that place in line as the reason, job or earliest retry changes.
     value = {"job_id": job_id, "revision": uuid4().hex}
@@ -60,6 +60,8 @@ def mark_deferred(conn, printer_id, job_id=None, *, after_plate_clear=False, idl
         value["after_plate_clear"] = True
     if idle_start:
         value["idle_start"] = True
+    if wake:
+        value.update(wake)
     stmt = _insert(conn).values(key=marker_key(printer_id), value=value,
                                 updated_at=now_utc().replace(tzinfo=None))
     if idle_start and job_id is None:

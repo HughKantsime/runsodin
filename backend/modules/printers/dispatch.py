@@ -945,6 +945,7 @@ def attempt_dispatch(printer_id: int, *, after_plate_clear=False, replay=False, 
         return
 
     from modules.printers.dispatch_support import automatic_dispatch_unsupported_reason
+    from modules.printers.plug_wake import Waking
     printer_info = _get_printer_info(printer_id)
     wait_for_plate = (printer_info or {}).get("wait_for_plate_clear")
     if after_plate_clear:
@@ -989,6 +990,11 @@ def attempt_dispatch(printer_id: int, *, after_plate_clear=False, replay=False, 
             success, msg = dispatch_job(printer_id, job["id"])
         finally:
             _automatic.reset(token)
+        if isinstance(msg, Waking):
+            from modules.printers.quiet_dispatch import save_marker
+            save_marker(printer_id, after_plate_clear=after_plate_clear, idle_start=idle_start,
+                        waking_job=job["id"], waking_plug=msg.plug)
+            return False
         if isinstance(msg, PowerWait):
             if not idle_start:  # Booking retries already have a marker with stricter checks.
                 from modules.printers.quiet_dispatch import save_marker

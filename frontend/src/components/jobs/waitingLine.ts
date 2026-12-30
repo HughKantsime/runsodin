@@ -24,6 +24,7 @@ export function waitingLine(reason: NonNullable<Job['waiting_reason']>, t = engl
     outside_available_hours: t('waiting.hours'), longer_than_available_hours: t('waiting.hours_long'),
     awaiting_approval: t('waiting.approval'), scheduled_later: t('waiting.later'),
     on_hold: t('waiting.hold'), needs_filament_mapping: t('waiting.mapping'),
+    plug_wake_failed: t('waiting.plug_wake_failed'),
     printer_offline: t('waiting.offline'), printer_busy: t('waiting.busy'), quiet_hours: t('waiting.quiet'),
     staggered_start: t('waiting.staggered'), no_printer_can_run_it: t('waiting.unavailable'), dispatch_refused: t('waiting.refused'),
   }

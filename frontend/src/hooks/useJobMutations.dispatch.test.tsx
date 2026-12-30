@@ -54,6 +54,20 @@ it.each(['de', 'es', 'it', 'ja'] as const)('translates split print failures in %
   expect(plainRefusal(warning, undefined, t)).toBe(warning)
 })
 
+it('allows a fresh send only after a confirmed wake refusal and never retries automatically', async () => {
+  const message = 'The plug was switched on and the printer is starting up; no print command was sent'
+  vi.mocked(jobs.dispatch).mockResolvedValue({confirmation: 'unconfirmed',
+    status: {job_id: 53, phase: 'refused', message, retry_blocked: true, observation: null}})
+  const client = new QueryClient()
+  const wrapper = ({children}:any) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  const {result} = renderHook(() => useJobMutations(), {wrapper})
+  act(() => result.current.dispatchJob.mutate(53))
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(translator('en')('dispatch.printer_waking'), expect.anything()))
+  expect(result.current.dispatchFencedIds.has(53)).toBe(false)
+  expect(jobs.dispatch).toHaveBeenCalledTimes(1)
+  client.clear()
+})
+
 it('keeps an unconfirmed job fenced and shows uncertainty without success', async () => {
   vi.mocked(jobs.dispatch).mockResolvedValue({confirmation:'unconfirmed'})
   const client = new QueryClient({defaultOptions:{mutations:{retry:3}}})

@@ -1,5 +1,5 @@
 import type { SchedulingNotices } from '../utils/schedulingNotice'
-import { pollDispatch, type DispatchColorWarning } from './jobDispatch'
+import { pollDispatch, WAKING, type DispatchColorWarning } from './jobDispatch'
 import { fetchAPI } from './client'
 export interface Suggestion extends SchedulingNotices {
   inputs?: { rack_preview?: import('../types/archive').ArchiveAmsPreview }
@@ -25,7 +25,8 @@ export const jobCompletion = {
       if (result.accepted || ['preparing', 'admitted'].includes(result.state)) {
         const confirmation = await pollDispatch(result.job_id || data.suggested_job_id, result.attempt_id)
         return { ...result, success: confirmation.confirmation === 'accepted',
-          state: confirmation.confirmation === 'accepted' ? 'dispatched' : 'uncertain',
+          state: confirmation.confirmation === 'accepted' ? 'dispatched'
+            : confirmation.status?.phase === 'refused' && confirmation.status.message === WAKING ? 'refused' : 'uncertain',
           color_warnings: confirmation.status?.color_warnings,
           message: confirmation.status?.message }
       }

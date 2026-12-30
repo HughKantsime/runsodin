@@ -180,6 +180,7 @@ async def update_plug_config(printer_id: int, request: Request, current_user: di
     entity = data.get("entity_id", cur_entity)
     db.execute(text("""
         UPDATE printers SET
+            plug_wake_failed_at = NULL,
             plug_power_state = CASE WHEN :changed THEN NULL ELSE plug_power_state END,
             plug_type = :plug_type,
             plug_host = :plug_host,
@@ -218,7 +219,7 @@ async def remove_plug_config(printer_id: int, current_user: dict = Depends(requi
         UPDATE printers SET
             plug_type = NULL, plug_host = NULL, plug_entity_id = NULL, plug_energy_source = NULL,
             plug_auth_token = NULL, plug_auto_on = TRUE, plug_auto_off = TRUE,
-            plug_cooldown_minutes = 5, plug_power_state = NULL
+            plug_cooldown_minutes = 5, plug_power_state = NULL, plug_wake_failed_at = NULL
         WHERE id = :id
     """), {"id": printer_id})
     db.execute(text("DELETE FROM plug_energy_reading WHERE printer_id=:id"), {"id": printer_id})

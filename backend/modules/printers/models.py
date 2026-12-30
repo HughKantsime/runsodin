@@ -134,6 +134,7 @@ class Printer(Base):
     plug_energy_source = Column(String(255))
     connection_issue = Column(String(32))
     connection_issue_at = Column(TIMESTAMP)
+    plug_wake_failed_at = Column(TIMESTAMP(timezone=True))
 
     filament_slots = relationship("FilamentSlot", back_populates="printer", cascade="all, delete-orphan", order_by="FilamentSlot.slot_number")
     jobs = relationship("Job", back_populates="printer", passive_deletes=True)

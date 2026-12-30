@@ -13,16 +13,17 @@ ID = "python:119-printer-connection-issue"
 @pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
 def test_connection_issue_upgrade(native_engine):
     fresh = bootstrap_database(native_engine)
-    assert fresh["applied"][-2:] == [ID, "orm-baseline:1"]
+    assert fresh["applied"][-3:] == [ID, "python:120-plug-wake-failed", "orm-baseline:1"]
     with native_engine.begin() as db:
-        assert [c["name"] for c in inspect(db).get_columns("printers")][-3:] == [
-            "plug_energy_source", "connection_issue", "connection_issue_at"]
+        assert [c["name"] for c in inspect(db).get_columns("printers")][-4:] == [
+            "plug_energy_source", "connection_issue", "connection_issue_at", "plug_wake_failed_at"]
+        db.exec_driver_sql("ALTER TABLE printers DROP COLUMN plug_wake_failed_at")
         db.exec_driver_sql("ALTER TABLE printers DROP COLUMN connection_issue_at")
         db.exec_driver_sql("ALTER TABLE printers DROP COLUMN connection_issue")
-        db.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id=:id"), {"id": ID})
+        db.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id IN (:id, 'python:120-plug-wake-failed')"), {"id": ID})
         db.exec_driver_sql("INSERT INTO printers(id,name) VALUES(901,'Kept')")
     upgrade = bootstrap_database(native_engine)
-    assert upgrade["applied"] == [ID]
+    assert upgrade["applied"] == [ID, "python:120-plug-wake-failed"]
     assert upgrade["schema_fingerprint"] == fresh["schema_fingerprint"]
     assert bootstrap_database(native_engine)["applied"] == []
     with native_engine.begin() as db:

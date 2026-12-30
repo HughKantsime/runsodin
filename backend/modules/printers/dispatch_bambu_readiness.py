@@ -6,6 +6,8 @@ import ssl
 import threading
 import time
 
+from modules.printers.dispatch_acquisition import no_answer
+
 
 def fresh_bambu_status_is_idle(creds: dict, deadline: float, *, return_report=False):
     client = None
@@ -98,14 +100,18 @@ def fresh_bambu_status_is_idle(creds: dict, deadline: float, *, return_report=Fa
         from core.webhook_utils import device_connect_ip
         client.connect(device_connect_ip(endpoint.host,endpoint.port),endpoint.port,keepalive=30)
         client.loop_start()
-        done.wait(timeout=max(0.0,deadline-time.monotonic()))
+        answered = done.wait(timeout=max(0.0,deadline-time.monotonic()))
         with lock:
             ready = state['ready'] and state['connected'] and state['subscribed'] and not state['failed'] and time.monotonic() < deadline
             state['finishing'] = True
         client.disconnect();client.loop_stop();client=None
         with lock:
+            if not answered and state['packet'] is None:
+                return no_answer()
             accepted = ready and state['ready'] and not state['failed'] and time.monotonic() < deadline
             return state['packet'] if accepted and return_report else accepted
+    except OSError as exc:
+        return no_answer(exc) if state['packet'] is None else False
     except Exception:
         return False
     finally:

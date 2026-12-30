@@ -51,10 +51,17 @@ def nozzle_wait(required, checks, *, loaded_only=False):
             "nozzle": nozzle}
 
 
+def plug_wake_failed(printer):
+    if printer.plug_wake_failed_at is None:
+        return False
+    seen = heartbeat_time(printer.last_seen)
+    return seen is None or seen < heartbeat_time(printer.plug_wake_failed_at)
+
+
 def _long_offline(printer, now, hours):
     if not hours or printer.last_seen is None:
         return False
-    if printer.plug_type and printer.plug_auto_on is True:
+    if printer.plug_type and printer.plug_auto_on is True and not plug_wake_failed(printer):
         return False
     seen = heartbeat_time(printer.last_seen)
     return seen is not None and heartbeat_time(now) - seen > timedelta(hours=hours)

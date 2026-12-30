@@ -426,7 +426,7 @@ def dispatch_job_to_printer(
     try:
         from modules.printers.dispatch import dispatch_job
         from core.audit_dispatch import caller_records_acceptance
-        with caller_records_acceptance() as audit_detail:
+        with caller_records_acceptance(db) as audit_detail:
             success, message = dispatch_job(job.printer_id, job_id)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Dispatch error: {e}")

@@ -3,7 +3,7 @@ import { useTranslation } from '../contexts/I18nContext'
 import { english } from '../i18n/translate'
 import { useState } from 'react'
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { dispatchFailure, withColorWarnings } from '../api/jobDispatch'
+import { dispatchFailure, WAKING, withColorWarnings } from '../api/jobDispatch'
 import { jobs, approveJob, rejectJob, resubmitJob, bulkOps } from '../api'
 import { isH3C } from '../utils/shared'
 import toast from 'react-hot-toast'
@@ -154,7 +154,9 @@ export function useJobMutations() {
     mutationFn: (target: DispatchTarget) => jobs.dispatch(targetId(target)),
     retry: false,
     onSuccess: (result, target) => {
-      setDispatchFencedIds(previous => new Set(previous).add(targetId(target)))
+      if (result.status?.phase !== 'refused' || result.status.message !== WAKING) {
+        setDispatchFencedIds(previous => new Set(previous).add(targetId(target)))
+      }
       inv()
       if (['refused', 'needs_reconciliation'].includes(result.status?.phase || '')) toast.error(plainRefusal(result.status?.message, () => isRackJob(queryClient, target), t) || t('jobAction.dispatch_refused_review_the_printer'), { duration: 15000 })
       else if (result.confirmation === 'accepted' || result.status?.phase === 'start_accepted') toast.success(

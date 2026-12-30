@@ -377,6 +377,11 @@ def validate_printer_tables(connection, columns):
     availability = importlib.import_module('core.schema.migrations.106_printer_availability')
     energy = importlib.import_module('core.schema.migrations.107_plug_energy_source')
     pauses = importlib.import_module('core.schema.migrations.109_printer_pause_log')
+    wake = importlib.import_module('core.schema.migrations.120_plug_wake_failed')
+    if 'migration_id' in columns.get('odin_schema_migrations', ()) and connection.execute(
+            'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (wake.MIGRATION_ID,)).fetchone():
+        if wake.COLUMN not in columns.get('printers', ()):
+            raise BackupValidationError('Backup has no printer plug wake failure column')
     issue = importlib.import_module('core.schema.migrations.119_printer_connection_issue')
     if 'migration_id' in columns.get('odin_schema_migrations', ()) and connection.execute(
             'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (issue.MIGRATION_ID,)).fetchone():

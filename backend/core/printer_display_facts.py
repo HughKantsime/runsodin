@@ -411,7 +411,7 @@ def enrich_printer_facts(db, printers, actor, *, print_plan=None, settings=None)
     from modules.printers.plate_clear import plate_clear_states
     from core import printer_availability
     now = not_before.now_utc()
-    offline_hours = get_skip_offline_hours(db)
+    offline_hours = get_skip_offline_hours(db, settings=settings)
     schedules = printer_availability.load(db, ids, now, now)
     outcomes = last_print_outcomes(db, printers, actor)
     plate_states = plate_clear_states(db, printers, actor, print_plan=print_plan, stored=stored, settings=settings,
