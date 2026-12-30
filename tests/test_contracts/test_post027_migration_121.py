@@ -1,5 +1,6 @@
 """File history indexes on a fresh database, an upgrade and a restored backup."""
 from importlib import import_module
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -47,6 +48,26 @@ def test_file_record_indexes(native_engine):
         db.exec_driver_sql("CREATE INDEX ix_print_files_hash_links ON print_files (lower(file_hash),job_id,model_id)")
     with pytest.raises(MigrationError, match='ix_print_files_hash_links'):
         bootstrap_database(native_engine)
+
+
+@pytest.mark.parametrize('digest,accepted', [('lower(TRIM(BOTH FROM file_hash))', True), ('lower(btrim(file_hash))', True),
+                                             ('lower(file_hash)', False)])
+def test_postgresql_versions_print_the_hash_expression_differently(monkeypatch, digest, accepted):
+    """A stand-in for the catalog text: only PostgreSQL 16 is available to the tests."""
+    reflected = {
+        'print_files': dict(name='ix_print_files_hash_links', unique=False, column_names=[None, 'job_id', 'model_id'],
+                            expressions=[digest, 'job_id', 'model_id']),
+        'print_archives': dict(name='ix_print_archives_file_job', unique=False,
+                               column_names=['print_file_id', 'print_job_id']),
+    }
+    schema = SimpleNamespace(get_indexes=lambda table: [reflected[table]])
+    monkeypatch.setattr(migration, 'inspect', lambda connection: schema)
+    connection = SimpleNamespace(dialect=SimpleNamespace(name='postgresql'))
+    if accepted:
+        migration.validate(connection)
+    else:
+        with pytest.raises(MigrationError, match='ix_print_files_hash_links'):
+            migration.validate(connection)
 
 
 def test_backup_requires_recorded_indexes(tmp_path):
