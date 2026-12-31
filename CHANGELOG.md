@@ -6,7 +6,6 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [2.14.1] - 2026-12-31
 
-<!-- release-date placeholder: set by ops/bump-version.sh -->
 
 <!-- summary: Early release. New: a switch in Settings for sending planned jobs automatically, so no server setting is needed; Square starting counts can be set, and waiting stock additions settled, from the Products page; Retry video for a timelapse whose video step failed. Fixed: a second Klipper, PrusaLink, OctoPrint, Ultimaker, Elegoo or Raise3D printer is picked up without a restart; in the Classic look a paused printer says Paused; prints that start or end while the database is busy or cannot be written are recorded; a waiting job whose printer has to be switched on at its smart plug first now starts; several fixes for long timelapse recordings; an archive you delete stays deleted. The updater now keeps a copy of the database before it updates and can go back with ./update.sh --rollback. Four database migrations run on an update from 2.14.0. -->
 
