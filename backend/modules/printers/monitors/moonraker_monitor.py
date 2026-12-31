@@ -230,8 +230,6 @@ class MoonrakerMonitor(MoonrakerJobTracking):
                     return
                 pending_print_ends.retry(self.printer_id)
             time.sleep(RECONNECT_INTERVAL)
-            if not self._running:
-                return
             if not self._marked_offline:
                 self._persist_offline()
             try:
