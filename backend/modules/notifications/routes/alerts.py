@@ -166,8 +166,6 @@ async def list_alerts(
             stored_classification_matches(Alert.severity, enum_filter(severity, AlertSeverity, "severity"))
         )
     if alert_type:
-        if current_only and alert_type == AlertType.PRINT_PAUSED.name:
-            alert_type = AlertType.PRINT_PAUSED.value
         query = query.filter(
             stored_classification_matches(Alert.alert_type, enum_filter(alert_type, AlertType, "alert_type"))
         )

@@ -352,7 +352,7 @@ def test_current_dashboard_lists_latest_pause_with_failures_before_paging(alert_
     assert ids(current + '&limit=1') == [712]
     assert ids(current + '&limit=1&offset=1') == [702]
     assert ids(current + '&alert_type=print_failed') == [702]
-    assert ids(current + '&alert_type=PRINT_PAUSED') == [712]
+    assert ids(current + '&alert_type=print_paused') == [712]
     assert ids('') == [702]
 
 
