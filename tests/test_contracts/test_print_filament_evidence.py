@@ -442,7 +442,9 @@ def test_retention_500_deletions_with_50k_evidence_rows(evidence_engine):
                   [{'id': i} for i in range(50000)])
     populated = min(run_deletions() for _ in range(3))
     print(f'Retention 500 jobs: empty={empty:.3f}s; 50k evidence={populated:.3f}s')
-    assert populated <= empty * 1.5
+    # A real scan of the 50k rows on every deletion costs about a second here. 1.5x of a 0.1 s sample
+    # failed twice on loaded runners with unchanged code (register D212), so leave room for load only.
+    assert populated <= empty * 2.5 + 0.1
 
 
 def test_backfill_50k_usage_rows(evidence_engine):

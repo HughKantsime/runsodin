@@ -224,6 +224,10 @@ def test_no_claim_packet_outcomes_match_57329df9_byte_for_byte(case, monkeypatch
         @classmethod
         def now(cls, tz=None): return fixed if tz else fixed.replace(tzinfo=None)
     monkeypatch.setattr(mqtt_job_lifecycle, 'datetime', Clock)
+    # The current handler takes the end time when the report is observed (pending_print_ends).
+    # Without the same clock there, a second boundary between the two runs made this differ.
+    from core import pending_print_ends
+    monkeypatch.setattr(pending_print_ends, 'now', lambda: fixed)
     monkeypatch.setattr(job_timeline, 'for_printer', lambda *a, **kw: None)
     monkeypatch.setattr(job_timeline, 'close_pause_episode', lambda *a: None)
     monkeypatch.setattr(archive, 'create_print_archive', lambda *a, **kw: None)
