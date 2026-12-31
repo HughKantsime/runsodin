@@ -216,17 +216,18 @@ export default function TVDashboard({ display }: { display?: DisplayClient }) {
     <div className="fixed inset-0 bg-[var(--brand-content-bg)] flex flex-col">
       {/* Header */}
       <div className="flex items-center justify-between px-6 py-3 border-b border-[var(--brand-card-border)] shrink-0">
-        <div className="flex items-center gap-6">
+        <div className={foundry ? 'flex items-center gap-6' : 'flex items-center gap-6 min-w-0'}>
           <h1 className="font-display font-bold text-xl" style={{ color: 'var(--brand-accent, #6d8af0)' }}>
             {branding.app_name || 'O.D.I.N.'}
           </h1>
-          <div className="flex items-center gap-4 text-sm">
+          {/* Classic adds a Paused count: on a phone the counts go under each other instead of pushing the clock off the page. */}
+          <div className={foundry ? 'flex items-center gap-4 text-sm' : 'flex flex-wrap items-center gap-x-4 gap-y-0.5 text-sm min-w-0'}>
             {!printersLoading && !printersError && <span className="text-[var(--status-completed)] font-medium">{t('display.printing', { printing: printingCount, total: allPrinters.length })}</span>}
             {!printersError && pausedCount > 0 && <span className="text-[var(--status-warning)] font-medium">{t('display.paused', { count: pausedCount })}</span>}
             {!printersError && errorCount > 0 && <span className="text-[var(--status-failed)] font-medium">{t('display.errors', { count: errorCount })}</span>}
           </div>
         </div>
-        <div className="flex items-center gap-6">
+        <div className={foundry ? 'flex items-center gap-6' : 'flex items-center gap-6 shrink-0'}>
           <div className="text-right">
             <div className="font-mono text-xl text-[var(--brand-text-primary)] tabular-nums">
               {currentTime.toLocaleTimeString(formatLocale, { hour: '2-digit', minute: '2-digit' })}
