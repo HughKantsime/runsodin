@@ -51,7 +51,8 @@ function wall(cameras: boolean) {
   return async (url: string) => {
     if (url === exchange) return Response.json({ id: 4, cameras })
     if (url === '/api/v1/printers?active_only=true') return Response.json([
-      { id: 9, name: 'Wall printer', camera_url: 'masked', gcode_state: 'RUNNING', mc_percent: 21 },
+      // A real printer row carries last_seen. Without it the Classic header counts the printer as offline, like its card.
+      { id: 9, name: 'Wall printer', camera_url: 'masked', gcode_state: 'RUNNING', mc_percent: 21, last_seen: new Date().toISOString() },
     ])
     if (url === '/api/v1/alerts/summary') return Response.json({ total: 0 })
     if (url === '/api/v1/auth/ws-token') return Response.json({ token: socketFixture })
