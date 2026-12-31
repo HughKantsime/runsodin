@@ -12,16 +12,30 @@ from modules.system.services import alert_task_stages, is_admin_database_alert
 DASHBOARD_TYPES = ("print_failed", "spool_low", "maintenance_overdue")
 
 
-def dashboard_query(query):
+def dashboard_query(query, *, include_pauses=False):
     """Use exactly the same unread subset for both totals and links, before paging."""
     from modules.notifications.models import Alert, stored_classification_matches
+    kinds = (*DASHBOARD_TYPES, "print_paused") if include_pauses else DASHBOARD_TYPES
     query = query.filter(Alert.is_read.is_(False), Alert.is_dismissed.is_not(True),
-                         stored_classification_matches(Alert.alert_type, *DASHBOARD_TYPES))
+                         stored_classification_matches(Alert.alert_type, *kinds))
     # Older database and disk warnings used the maintenance type.
     maintenance = query.filter(stored_classification_matches(Alert.alert_type, "maintenance_overdue"))
     excluded = [aid for aid, meta in maintenance.with_entities(Alert.id, Alert.metadata_json)
                 if is_admin_database_alert(meta)]
     return query.filter(Alert.id.not_in(excluded)) if excluded else query
+
+
+def current_dashboard_alerts(rows, active):
+    """Keep unknown warnings, but require a confirmed pause and take only its newest reminder."""
+    seen = set()
+    for row in rows:
+        condition = active.get(row.id)
+        if row.alert_type.lower() == "print_paused":
+            if condition is not True or row.printer_id is None or row.printer_id in seen:
+                continue
+            seen.add(row.printer_id)
+        if condition is not False:
+            yield row
 
 
 def conditions(db, rows, user):

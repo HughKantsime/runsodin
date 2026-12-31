@@ -22,7 +22,7 @@ def test_alert_summary_counts_only_current_principal_active_categories(token_cli
     review_db.commit()
     response = client.get('/alerts/summary', headers={'Authorization':'Bearer '+create_access_token(data={'sub':'admin'})})
     assert response.status_code == 200
-    assert response.json() == {'print_failed':1,'spool_low':1,'maintenance_overdue':1,'total':3}
+    assert response.json() == {'print_paused':0,'print_failed':1,'spool_low':1,'maintenance_overdue':1,'total':3}
 
     unread = client.get('/alerts/unread-count', headers={'Authorization':'Bearer '+create_access_token(data={'sub':'admin'})})
     assert unread.status_code == 200
@@ -57,7 +57,7 @@ def test_database_alerts_stay_in_bell_but_do_not_count_as_maintenance(request, d
         expected_maint = 3 if database == 'sqlite' else 2
         expected_unread = 7 if database == 'sqlite' else 6
         assert summary.model_dump() == {
-            'print_failed': 0, 'spool_low': 0,
+            'print_paused': 0, 'print_failed': 0, 'spool_low': 0,
             'maintenance_overdue': expected_maint, 'total': expected_maint,
         }
         assert asyncio.run(get_unread_count(admin, db)) == {'unread_count': expected_unread}
@@ -75,7 +75,7 @@ def test_alert_summary_counts_legacy_uppercase_alert_types(review_db):
         ), dict(user=admin['id'], kind=kind, read=False, dismissed=False))
     review_db.commit()
     summary = asyncio.run(get_alert_summary(admin, review_db))
-    assert summary.model_dump() == {'print_failed': 1, 'spool_low': 1, 'maintenance_overdue': 0, 'total': 2}
+    assert summary.model_dump() == {'print_paused': 0, 'print_failed': 1, 'spool_low': 1, 'maintenance_overdue': 0, 'total': 2}
     assert asyncio.run(get_unread_count(admin, review_db)) == {'unread_count': 2}
 
 

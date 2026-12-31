@@ -1,6 +1,8 @@
 import type { DisplayClient, DisplayRead } from '../../api/display'
 import { useTranslation } from '../../contexts/I18nContext'
 import ActiveHms from '../../components/printers/ActiveHms'
+import { useFoundry } from '../../hooks/themePreferences'
+import { classicPrinterState, printerStateDot, printerStateLabel } from '../../utils/classicPrinterState'
 import { hmsFaults } from '../../utils/hms'
 import PageState from '../../components/ui/PageState'
 import { displayName } from '../../utils/displayName'
@@ -46,9 +48,9 @@ function TVCameraStream({ cameraId }: { cameraId: number }) {
 
 function TVPrinterCard({ printer, display }: { printer: any; display?: DisplayClient }) {
   const { t } = useTranslation()
-  const online = isOnline(printer)
+  const foundry = useFoundry()
   const isPrinting = isActivePrintState(printer)
-  const hasError = hmsFaults(printer.hms_errors).length > 0
+  const fault = hmsFaults(printer.hms_errors)[0]
   const hasCamera = (!display || display.cameras) && printer.camera_url && printer.camera_enabled !== false
   const progress = printer.mc_percent || 0
   const remaining = printer.mc_remaining_time
@@ -62,8 +64,9 @@ function TVPrinterCard({ printer, display }: { printer: any; display?: DisplayCl
     return t('detail.hours', { hours: Math.floor(minutes / 60), minutes: Math.round(minutes % 60) })
   }
 
-  const statusColor = hasError ? 'bg-red-500' : isPrinting ? 'bg-[var(--status-completed)]' : online ? 'bg-yellow-500' : 'bg-[var(--brand-text-muted)]'
-  const statusLabel = hasError ? t('common.error') : isPrinting ? t('printers.printing') : online ? t('printers.idle') : t('printers.offline')
+  const state = foundry
+    ? fault ? 'error' : isPrinting ? 'printing' : isOnline(printer) ? 'idle' : 'offline'
+    : classicPrinterState(printer)
 
   return (
     <div
@@ -92,8 +95,8 @@ function TVPrinterCard({ printer, display }: { printer: any; display?: DisplayCl
         <div className="flex items-center justify-between mb-2">
           <h3 className="font-display font-bold text-lg [overflow-wrap:anywhere]">{hasCamera ? cameraLabel(printer) : printer.nickname || printer.name}</h3>
           <div className="flex items-center gap-1.5 shrink-0">
-            <div className={`w-2.5 h-2.5 rounded-full ${statusColor}`} />
-            <span data-testid="tv-printer-status" className="text-sm text-[var(--brand-text-secondary)]">{statusLabel}</span>
+            <div className={`w-2.5 h-2.5 rounded-full ${printerStateDot[state]}`} />
+            <span data-testid="tv-printer-status" className={state === 'paused' ? 'text-sm text-[var(--status-warning)]' : 'text-sm text-[var(--brand-text-secondary)]'}>{printerStateLabel(state, t)}</span>
           </div>
         </div>
 
@@ -111,10 +114,10 @@ function TVPrinterCard({ printer, display }: { printer: any; display?: DisplayCl
           </div>
         )}
 
-        {hasError && !isPrinting && (
+        {fault && (!isPrinting || state === 'paused') && (
           <div className="mt-auto flex items-center gap-2 text-[var(--status-failed)] text-sm">
             <AlertTriangle size={14} />
-            <span className="truncate">{hmsFaults(printer.hms_errors)[0]?.code || t('common.error')}</span>
+            <span className="truncate">{fault.code || t('common.error')}</span>
           </div>
         )}
       </div>
@@ -132,6 +135,7 @@ export default function TVDashboard({ display }: { display?: DisplayClient }) {
   const { t, formatLocale } = useTranslation()
   const navigate = useNavigate()
   const branding = useBranding()
+  const foundry = useFoundry()
   const [currentTime, setCurrentTime] = useState(new Date())
   const [page, setPage] = useState(0)
 
@@ -170,8 +174,20 @@ export default function TVDashboard({ display }: { display?: DisplayClient }) {
 
   const allPrinters = printerList || []
   const totalPages = Math.max(1, Math.ceil(allPrinters.length / CARDS_PER_PAGE))
-  const printingCount = allPrinters.filter(p => isActivePrintState(p)).length
-  const errorCount = allPrinters.filter(p => hmsFaults(p.hms_errors).length > 0).length
+  let printingCount = 0
+  let pausedCount = 0
+  let errorCount = 0
+  for (const printer of allPrinters) {
+    if (foundry) {
+      if (isActivePrintState(printer)) printingCount++
+      if (hmsFaults(printer.hms_errors).length) errorCount++
+    } else {
+      const state = classicPrinterState(printer)
+      if (state === 'printing') printingCount++
+      if (state === 'paused') pausedCount++
+      if (state === 'error') errorCount++
+    }
+  }
   const unreadAlerts = alertSummary?.total ?? 0
 
   // Reset and restart auto-pagination timer
@@ -200,16 +216,18 @@ export default function TVDashboard({ display }: { display?: DisplayClient }) {
     <div className="fixed inset-0 bg-[var(--brand-content-bg)] flex flex-col">
       {/* Header */}
       <div className="flex items-center justify-between px-6 py-3 border-b border-[var(--brand-card-border)] shrink-0">
-        <div className="flex items-center gap-6">
+        <div className={foundry ? 'flex items-center gap-6' : 'flex items-center gap-6 min-w-0'}>
           <h1 className="font-display font-bold text-xl" style={{ color: 'var(--brand-accent, #6d8af0)' }}>
             {branding.app_name || 'O.D.I.N.'}
           </h1>
-          <div className="flex items-center gap-4 text-sm">
+          {/* Classic adds a Paused count: on a phone the counts go under each other instead of pushing the clock off the page. */}
+          <div className={foundry ? 'flex items-center gap-4 text-sm' : 'flex flex-wrap items-center gap-x-4 gap-y-0.5 text-sm min-w-0'}>
             {!printersLoading && !printersError && <span className="text-[var(--status-completed)] font-medium">{t('display.printing', { printing: printingCount, total: allPrinters.length })}</span>}
+            {!printersError && pausedCount > 0 && <span className="text-[var(--status-warning)] font-medium">{t('display.paused', { count: pausedCount })}</span>}
             {!printersError && errorCount > 0 && <span className="text-[var(--status-failed)] font-medium">{t('display.errors', { count: errorCount })}</span>}
           </div>
         </div>
-        <div className="flex items-center gap-6">
+        <div className={foundry ? 'flex items-center gap-6' : 'flex items-center gap-6 shrink-0'}>
           <div className="text-right">
             <div className="font-mono text-xl text-[var(--brand-text-primary)] tabular-nums">
               {currentTime.toLocaleTimeString(formatLocale, { hour: '2-digit', minute: '2-digit' })}

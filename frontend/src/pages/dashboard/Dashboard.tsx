@@ -1,6 +1,6 @@
 import ActiveHms from '../../components/printers/ActiveHms'
-import { hmsFaults } from '../../utils/hms'
-import { displayState } from '../../utils/fleetCounts'
+import PauseCause from '../../components/printers/PauseCause'
+import { classicPrinterState, printerStateDot, printerStateLabel, printerStateText } from '../../utils/classicPrinterState'
 import PrinterNumber from '../../components/ui/PrinterNumber'
 import { useFoundry } from '../../hooks/themePreferences'
 import UnaccountedFilament from '../../components/foundry/UnaccountedFilament'
@@ -15,6 +15,7 @@ import { useState, useRef, useEffect, useCallback } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Play,
+  Pause,
   Clock,
   CheckCircle,
   AlertCircle,
@@ -47,7 +48,7 @@ import PrintNextCard from '../../components/orders/PrintNextCard'
 import { stats, jobs, printers, printJobs, alerts as alertsApi, maintenance, fetchAPI } from '../../api'
 import { browserTimeZone, farmDayNote } from '../../utils/farmTime'
 import { canDo } from '../../permissions'
-import { getShortName, slotFullName, formatHours, formatTime, formatDuration, isOnline, isActivePrintState } from '../../utils/shared'
+import { getShortName, slotFullName, formatHours, formatTime, formatDuration, isActivePrintState } from '../../utils/shared'
 
 export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onClick }: { printer: any; hasCamera: boolean; onCameraClick: (id: number) => void; activeJob?: any; onClick: () => void }) {
   const { t } = useTranslation()
@@ -58,19 +59,17 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
   const hasLowSpool = lowSpools.length > 0
 
   // Live telemetry
-  const online = isOnline(printer)
+  const state = classicPrinterState(printer)
+  const statusColor = printerStateDot[state]
+  const statusLabel = printerStateLabel(state, t)
   const bedTemp = printer.bed_temp != null ? Math.round(printer.bed_temp) : null
   const nozTemp = printer.nozzle_temp != null ? Math.round(printer.nozzle_temp) : null
   const bedTarget = printer.bed_target_temp != null ? Math.round(printer.bed_target_temp) : null
   const nozTarget = printer.nozzle_target_temp != null ? Math.round(printer.nozzle_target_temp) : null
   const isHeating = (bedTarget && bedTarget > 0) || (nozTarget && nozTarget > 0)
-  const stage = printer.print_stage && printer.print_stage !== 'Idle' ? printer.print_stage : null
+  const stage = (foundry || state !== 'paused') && printer.print_stage && printer.print_stage !== 'Idle' ? printer.print_stage : null
   
   const inlineControls = controlActivity(printer) && <PrintControls printer={printer} inline />
-  const isPrinting = online && isActivePrintState(printer)
-  const hasError = hmsFaults(printer.hms_errors).length > 0 || (online && displayState(printer) === 'needs_attention')
-  const statusColor = hasError ? 'bg-red-500' : isPrinting ? 'bg-[var(--status-completed)]' : online ? 'bg-yellow-500' : 'bg-[var(--brand-text-muted)]'
-  const statusLabel = hasError ? t('common.error') : isPrinting ? t('jobs.printing') : online ? t('printers.idle') : t('printers.offline')
 
   return (
     <div
@@ -84,7 +83,7 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
             <PrinterStatusBadge localized printer={printer} classic={
               <span className="flex items-center gap-1.5 text-[10px] md:text-xs font-medium">
               <span className={clsx('w-1.5 h-1.5 rounded-full', statusColor)} />
-              <span className={hasError ? 'text-[var(--status-failed)]' : isPrinting ? 'text-[var(--status-completed)]' : online ? 'text-yellow-400' : 'text-[var(--brand-text-muted)]'}>{statusLabel}</span>
+              <span className={printerStateText[state]}>{statusLabel}</span>
             </span>
             } />
             {hasCamera && (
@@ -95,6 +94,7 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
           </div>
         </div>
         <ActiveHms printer={printer} noticesOnly />
+        {!foundry && state === 'paused' && <PauseCause printer={printer} />}
         {isActivePrintState(printer) ? (
           <div className="mb-3 bg-[var(--brand-input-bg)] rounded-md p-3">
             <div className="flex items-center justify-between mb-2">
@@ -140,11 +140,11 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
       </div>
       {/* Bottom status bar */}
       <div className="px-3 md:px-4 py-2 md:py-3 bg-[var(--brand-content-bg)] border-t border-[var(--brand-card-border)]">
-        <div className="flex items-center justify-between text-xs">
+        <div className={clsx('flex items-center justify-between text-xs', !foundry && 'flex-wrap gap-2')}>
         <div className="flex items-center gap-2">
           {!foundry && <div className="flex items-center gap-1.5">
             <div className={`w-1.5 h-1.5 rounded-full ${statusColor}`}></div>
-            <span className={hasError ? "text-[var(--status-failed)]" : online ? "text-[var(--status-completed)]" : "text-[var(--brand-text-muted)]"}>{statusLabel}</span>
+            <span className={state === 'idle' ? 'text-[var(--status-completed)]' : printerStateText[state]}>{statusLabel}</span>
           </div>}
           {printer.lights_on != null && (
             <button
@@ -161,7 +161,7 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
             </button>
           )}
         </div>
-        <div className="printer-number flex items-center gap-3 text-[var(--brand-text-secondary)]">
+        <div className={clsx('printer-number flex items-center gap-3 text-[var(--brand-text-secondary)]', !foundry && 'flex-wrap min-w-0')}>
           {nozTemp != null && (
             <PrinterNumber as="span" className={isHeating ? "text-orange-400" : ""} title={t('card.nozzle', { temp: nozTarget > 0 ? `${nozTemp}°/${nozTarget}` : nozTemp })}>
               {t('printers.nozzle_temp')} {nozTemp}°{nozTarget > 0 ? `/${nozTarget}°` : ''}
@@ -284,6 +284,7 @@ function AlertsWidget() {
   if (!summary || summary.total === 0) return null
 
   const items = [
+    { key: 'print_paused', count: summary.print_paused, icon: <Pause size={14} className="text-[var(--status-warning)]" />, label: t('dashboard.paused', { count: summary.print_paused }) },
     { key: 'print_failed', count: summary.print_failed, icon: <XCircle size={14} className="text-[var(--status-failed)]" />, label: t('dashboard.failed', { count: summary.print_failed }) },
     { key: 'spool_low', count: summary.spool_low, icon: <AlertCircle size={14} className="text-amber-400" />, label: t('dashboard.low', { count: summary.spool_low }) },
     { key: 'maintenance_overdue', count: summary.maintenance_overdue, icon: <Wrench size={14} className="text-amber-400" />, label: t('dashboard.maintenance', { count: summary.maintenance_overdue }) },

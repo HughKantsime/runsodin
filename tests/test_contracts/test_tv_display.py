@@ -196,7 +196,7 @@ def test_active_group_only_and_owner_counts(browser, review_db):
     assert response.status_code == 200
     assert [p["id"] for p in response.json()] == [9, 10]
     assert browser.get(TV + "/cameras/12/stream").status_code == 404
-    assert browser.get(TV + "/alerts/summary").json() == dict(total=1, print_failed=1, spool_low=0, maintenance_overdue=0)
+    assert browser.get(TV + "/alerts/summary").json() == dict(total=1, print_paused=0, print_failed=1, spool_low=0, maintenance_overdue=0)
 
 
 def test_socket_group_controlled_redaction_and_revocation(browser, review_db):

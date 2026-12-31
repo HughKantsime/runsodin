@@ -50,6 +50,7 @@ export interface Alert {
 }
 
 export interface AlertSummary {
+  print_paused: number;
   print_failed: number;
   spool_low: number;
   maintenance_overdue: number;

@@ -10,7 +10,8 @@ import PrinterNumber from '../ui/PrinterNumber'
 import { useFoundry } from '../../hooks/themePreferences'
 import { controlActivity } from '../../utils/printControl'
 import { stageLabel } from '../../utils/printStage'
-import { displayState, needsYou, stateNeedsAttention } from '../../utils/fleetCounts'
+import { classicPrinterState, printerStateDot, printerStateLabel, printerStateText } from '../../utils/classicPrinterState'
+import { needsYou, stateNeedsAttention } from '../../utils/fleetCounts'
 import { hmsFaults } from '../../utils/hms'
 import SlotTile from '../foundry/SlotTile'
 import { PrinterStatusBadge } from '../ui/StatusBadge'
@@ -399,8 +400,7 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
       </div>
       <div className="px-3 md:px-4 py-2 md:py-3 bg-[var(--brand-surface)] border-t border-[var(--brand-border)]">
         {(() => {
-          const online = isOnline(printer)
-          const stateError = online && displayState(printer) === 'needs_attention'
+          const state = classicPrinterState(printer, 'online')
           const bedTemp = printer.bed_temp != null ? Math.round(printer.bed_temp) : null
           const nozTemp = printer.nozzle_temp != null ? Math.round(printer.nozzle_temp) : null
           const bedTarget = printer.bed_target_temp != null ? Math.round(printer.bed_target_temp) : null
@@ -411,13 +411,13 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2">
                 <PrinterStatusBadge localized printer={printer} testId="printer-status" classic={
-                  <div data-printer-state={classicFooterState(printer, online)} className="flex items-center gap-1.5">
-                    <div className={`w-1.5 h-1.5 rounded-full ${stateError ? "bg-[var(--status-failed)]" : online ? "bg-[var(--status-completed)]" : "bg-[var(--brand-text-muted)]"}`}></div>
+                  <div data-printer-state={classicFooterState(printer, state !== 'offline')} className="flex items-center gap-1.5">
+                    <div className={`w-1.5 h-1.5 rounded-full ${state === 'error' ? 'bg-[var(--status-failed)]' : printerStateDot[state]}`}></div>
                     <span
                       data-testid="printer-status"
-                      className={stateError ? "text-[var(--status-failed)]" : online ? "text-[var(--status-completed)]" : "text-[var(--brand-text-muted)]"}
+                      className={printerStateText[state]}
                     >
-                      {stateError ? t('common.error') : online ? t('printers.online') : offlineLabel(printer.connection_issue, t)}
+                      {state === 'offline' ? offlineLabel(printer.connection_issue, t) : printerStateLabel(state, t)}
                     </span>
                   </div>
                 } />

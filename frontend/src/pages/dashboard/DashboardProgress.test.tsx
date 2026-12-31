@@ -38,6 +38,14 @@ it.each([['RUNNING', 'Printing'], ['PAUSE', 'Needs you'], ['IDLE', 'Ready'], ['O
  for (const badge of screen.getAllByText(label)) expect(badge).toHaveClass('foundry-status')
 })
 
+it('keeps the original Foundry footer and temperature layout', () => {
+ document.documentElement.dataset.themeFamily = 'foundry'
+ const { container } = render(<PrinterCard printer={{ ...printer, gcode_state: 'PAUSE', nozzle_temp: 215 }} {...props} />)
+ const readings = container.querySelector('.dashboard-printer-card > div:last-child .printer-number')
+ expect(readings).toHaveClass('printer-number flex items-center gap-3 text-[var(--brand-text-secondary)]', { exact: true })
+ expect(readings?.parentElement).toHaveClass('flex items-center justify-between text-xs', { exact: true })
+})
+
 it.each([['RUNNING', 'Printing'], ['IDLE', 'Idle'], ['OFFLINE', 'Offline']])('restores Classic status %s in both header and footer with original styling', (state, label) => {
  render(<PrinterCard printer={{ ...printer, gcode_state: state }} {...props} />)
  const labels = screen.getAllByText(label)
@@ -54,6 +62,13 @@ describe.each(['classic', 'fjord'])('%s dashboard', family => {
   render(<PrinterCard printer={{ ...printer, ...report }} {...props} />)
   const labels = screen.getAllByText(dashboard)
   expect(labels).toHaveLength(2)
+  if (dashboard === 'Paused') {
+   for (const label of labels) {
+    expect(label).toHaveClass('text-[var(--status-warning)]')
+    expect(label.previousElementSibling).toHaveClass('bg-[var(--status-warning)]')
+   }
+   expect(screen.queryByText(/^(Error|Printing)$/)).toBeNull()
+  }
   if (dashboard === 'Error') {
    for (const label of labels) {
     expect(label).toHaveClass('text-[var(--status-failed)]')
@@ -105,7 +120,7 @@ it.each(cases)('agrees across the old-server fallback, header, and both themes f
   printing: Number(expected === 'printing'), ready: Number(expected === 'ready'),
   attention: Number(expected === 'needs_attention' || expected === 'paused'), offline: Number(expected === 'offline'), total: 1,
  })
- const classic = { offline: 'Offline', needs_attention: 'Error', paused: 'Printing', printing: 'Printing' }[expected] ?? 'Idle'
+ const classic = { offline: 'Offline', needs_attention: 'Error', paused: 'Paused', printing: 'Printing' }[expected] ?? 'Idle'
  const view = render(<PrinterCard printer={current} {...props} />)
  expect(screen.getAllByText(classic)).toHaveLength(2)
  view.unmount()
@@ -123,5 +138,11 @@ it.each(['classic', 'foundry'])('uses a conflicting server state on the %s dashb
  const current = { ...printer, gcode_state: 'IDLE', display_state: 'paused' } as Printer
  expect(fleetCounts([current]).attention).toBe(1)
  render(<PrinterCard printer={current} {...props} />)
- expect(screen.getAllByText(theme === 'classic' ? 'Printing' : 'Needs you')).toHaveLength(theme === 'classic' ? 2 : 1)
+ expect(screen.getAllByText(theme === 'classic' ? 'Paused' : 'Needs you')).toHaveLength(theme === 'classic' ? 2 : 1)
+})
+
+it.each(['PAUSE', 'PAUSED', 'ONPAUSE'])('shows the pause cause once on the dashboard for %s', gcode_state => {
+ render(<PrinterCard printer={{ ...printer, gcode_state, print_stage: 'Paused: AMS runout' }} {...props} />)
+ expect(screen.getByRole('status')).toHaveTextContent('Paused: AMS runout')
+ expect(screen.getAllByText('Paused: AMS runout')).toHaveLength(1)
 })
