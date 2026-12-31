@@ -217,7 +217,8 @@ def test_dispatch_waits(case, monkeypatch):
     sent = Event()
     send = Mock(side_effect=lambda pid: sent.set())
     monkeypatch.setattr(dispatch, 'attempt_dispatch', send)
-    monkeypatch.setattr(quiet_dispatch, 'auto_dispatch_enabled', lambda: True)
+    from core import scheduler_settings
+    monkeypatch.setattr(scheduler_settings, 'auto_dispatch_enabled', lambda *a, **kw: True)
     with stalled(case):
         finish(case, 'completed')
     quiet_dispatch.dispatch_after_idle(1)
