@@ -217,11 +217,18 @@ class MoonrakerMonitor(MoonrakerJobTracking):
     
     def _handle_disconnect(self):
         """Handle lost connection — attempt reconnection."""
-        self.printer._connected = False
+        with self._status_lock:
+            if self._retired:
+                return
+            self.printer._connected = False
         self._persist_offline()
         log.warning(f"[{self.name}] Connection lost, retrying in {RECONNECT_INTERVAL}s")
         
         while self._running:
+            with self._status_lock:
+                if self._retired:
+                    return
+                pending_print_ends.retry(self.printer_id)
             time.sleep(RECONNECT_INTERVAL)
             if not self._marked_offline:
                 self._persist_offline()
@@ -297,16 +304,15 @@ class MoonrakerMonitor(MoonrakerJobTracking):
             # First look after a restart or reconnect, and the print is already over. The first look
             # lasts through states that don't say whether it was printing: some firmware reports
             # standby or stopping for a moment before complete or cancelled.
-            ended_unwatched = (raw_terminal and getattr(self, '_first_look_open', first_poll)
+            pending_end = pending_print_ends.pending(self.printer_id)
+            ended_unwatched = (raw_terminal and not pending_end and getattr(self, '_first_look_open', first_poll)
                                and not tracked and bool(status.filename))
-            # Its end failed to commit: a retry still places history by the row, not by now.
-            retrying_unwatched = terminal and tracked and tracked == getattr(self, '_unwatched_row', None)
         if first_poll:
             self._note_first_look()
         # Network I/O (adapter timeout 5s) holds neither status lock nor DB transaction.
         from modules.printers.monitors.moonraker_history import terminal_history
-        history = terminal_history(self.printer, filename, time.time()) if terminal and tracked and not retrying_unwatched else None
-        if ended_unwatched or retrying_unwatched:
+        history = terminal_history(self.printer, filename, time.time()) if terminal and tracked else None
+        if ended_unwatched:
             history = self._unwatched_end_history(status)
         with self._status_lock:
             if self._retired or self._current_job_db_id != tracked:
@@ -316,7 +322,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
             # One standby can precede the real result. An unmatched terminal report can
             # persist until the next print, so it settles the startup check immediately.
             idle = status.internal_state == 'IDLE' and not raw_terminal
-            if self._current_job_db_id or pending_print_ends.start_pending(self.printer_id):
+            if pending_end or self._current_job_db_id or pending_print_ends.start_pending(self.printer_id):
                 self._known_state_seen = True
             elif (not retry and not self._known_state_seen
                   and (raw_terminal or status.internal_state == 'FAILED' or (idle and self._startup_idle_seen))):
@@ -633,22 +639,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
                         and getattr(getattr(self, 'printer', None), 'is_kobra_s1', False)
                         and not status.print_duration):
                     end_status = "cancelled"
-                if self._keep_pending_end(end_status, status, education_terminal_status, history):
-                    self._prev_state = internal_state
-                    return
-                education_suppressed = self._job_ended(
-                    end_status,
-                    status,
-                    education_terminal_status=education_terminal_status, history=history,
-                )
-                if not education_suppressed and self._current_job_db_id:
-                    # Nothing committed. Moving on would leave a stale tracked row that makes the
-                    # next print look already tracked; the previous state retries this end instead.
-                    return
-                if not education_suppressed:
-                    threading.Thread(target=self._try_dispatch, daemon=True).start()
-
-                self._record_klipper_error(end_status, status)
+                self._observe_end(end_status, status, education_terminal_status, history)
 
             self._prev_state = internal_state
 

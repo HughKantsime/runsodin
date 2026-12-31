@@ -20,6 +20,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- On Klipper printers, a print that starts before the end of the print before it could be saved is now recorded as its own print. Before, O.D.I.N. could record both as one.
 - An earlier printer report could undo your Bambu AMS spool assignment in ODIN a minute or two later. ODIN now saves that report first. If the monitor can’t save it within two seconds, your change goes ahead and the earlier report can still undo it.
 - Adding a second Klipper (Moonraker), PrusaLink, OctoPrint, Ultimaker, Elegoo or Raise3D printer, changing its address or key, or deactivating it no longer needs a container restart. ODIN picks the change up within about 10 seconds.
 - The Jobs list now shows when a print started at the printer was matched to a library file by name, as the job's details already did.

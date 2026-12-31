@@ -887,7 +887,7 @@ def ago(seconds):
 
 @pytest.fixture
 def moonraker(review_db, tmp_path, monkeypatch):
-    from core import event_bus, events, job_timeline
+    from core import db_utils, event_bus, events, job_timeline
     from modules.archives import archive
     from modules.notifications import event_dispatcher
     from modules.printers import dispatch
@@ -895,6 +895,7 @@ def moonraker(review_db, tmp_path, monkeypatch):
     from tests.test_contracts.test_dispatch_real_monitor_correlation import configure_dispatch
     engine, _ = configure_dispatch(review_db, tmp_path, monkeypatch, protocol='moonraker')
     monkeypatch.setattr(module, 'engine', engine)
+    monkeypatch.setattr(db_utils, 'engine', engine)
     seen = SimpleNamespace(alerts=[], timeline=[], archive=[], completed=[], care=[], errors=[])
     event_bus.get_event_bus().subscribe(events.JOB_COMPLETED, lambda event: seen.completed.append(event))
     monkeypatch.setattr(event_dispatcher, 'dispatch_alert', lambda **kw: seen.alerts.append(kw['alert_type']))
@@ -1182,7 +1183,9 @@ def test_moonraker_unproven_identity_only_closes_an_unprotected_single_row(moonr
 
 
 def test_moonraker_end_lost_to_a_transient_error_retries_and_the_next_print_is_new(moonraker, monkeypatch):
+    from core import pending_print_ends
     from modules.printers.monitors import moonraker_monitor as module
+    monkeypatch.setattr(pending_print_ends, 'monotonic', lambda: 0)
     case = moonraker
     identifier = case.row(job=53)
     case.seen_printer(120)
@@ -1192,9 +1195,10 @@ def test_moonraker_end_lost_to_a_transient_error_retries_and_the_next_print_is_n
     status = moonraker_status('complete')
     monitor._process_status(status)
     assert case.state(identifier)[0] == 'running'
-    assert monitor._current_job_db_id == identifier and monitor._prev_state == 'RUNNING'
+    assert monitor._current_job_db_id is None and monitor._prev_state == 'IDLE'
     assert case.seen.alerts == [] and case.seen.errors == []
     monkeypatch.setattr(module, 'prepare_print_job_write', prepare)
+    monkeypatch.setattr(pending_print_ends, 'monotonic', lambda: 5)
     monitor._process_status(status)
     monitor._process_status(status)
     assert case.state(identifier)[0] == 'completed'
@@ -1207,7 +1211,9 @@ def test_moonraker_end_lost_to_a_transient_error_retries_and_the_next_print_is_n
 
 def test_moonraker_retried_end_still_places_old_history_by_its_row(moonraker, monkeypatch):
     # Ended two hours before the first look: a retry on the live +/-300 s would lose the truth.
+    from core import pending_print_ends
     from modules.printers.monitors import moonraker_monitor as module
+    monkeypatch.setattr(pending_print_ends, 'monotonic', lambda: 0)
     case = moonraker
     identifier = case.row(started=3 * 3600)
     end = time.time() - 2 * 3600
@@ -1218,13 +1224,16 @@ def test_moonraker_retried_end_still_places_old_history_by_its_row(moonraker, mo
     monitor._process_status(status)
     assert case.state(identifier)[0] == 'running'
     monkeypatch.setattr(module, 'prepare_print_job_write', prepare)
+    monkeypatch.setattr(pending_print_ends, 'monotonic', lambda: 5)
     monitor._process_status(status)
     state, ended = case.state(identifier)
     assert state == 'cancelled' and as_utc_datetime(ended) == datetime.fromtimestamp(end, timezone.utc)
 
 
 def test_moonraker_live_end_lost_to_a_transient_error_retries_too(moonraker, monkeypatch):
+    from core import pending_print_ends
     from modules.printers.monitors import moonraker_monitor as module
+    monkeypatch.setattr(pending_print_ends, 'monotonic', lambda: 0)
     case = moonraker
     monitor = case.monitor()
     monitor._process_status(moonraker_status('printing', total=5))
@@ -1232,8 +1241,9 @@ def test_moonraker_live_end_lost_to_a_transient_error_retries_too(moonraker, mon
     prepare = module.prepare_print_job_write
     monkeypatch.setattr(module, 'prepare_print_job_write', lambda *a: (_ for _ in ()).throw(RuntimeError('synthetic contention')))
     monitor._process_status(moonraker_status('cancelled'))
-    assert case.state(identifier)[0] == 'running' and monitor._prev_state == 'RUNNING'
+    assert case.state(identifier)[0] == 'running' and monitor._prev_state == 'IDLE'
     monkeypatch.setattr(module, 'prepare_print_job_write', prepare)
+    monkeypatch.setattr(pending_print_ends, 'monotonic', lambda: 5)
     monitor._process_status(moonraker_status('cancelled'))
     assert case.state(identifier)[0] == 'cancelled' and monitor._current_job_db_id is None
 
