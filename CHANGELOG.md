@@ -20,7 +20,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
-- In the Classic look, a paused printer now says Paused on the start page, the Printers page, its own page and the TV page, and the start page's Unread warnings count paused prints.
+- In the Classic look, a paused printer now says Paused on the start page, the Printers page, its own page and the TV page, and the start page shows the reason and counts paused prints in Unread warnings. Before, it said Error, Online or Printing depending on the page. A card on the Printers page now also says Printing or Error instead of Online, and an offline printer's own page says Offline instead of Error.
 - An earlier printer report could undo your Bambu AMS spool assignment in ODIN a minute or two later. ODIN now saves that report first. If the monitor can’t save it within two seconds, your change goes ahead and the earlier report can still undo it.
 - Adding a second Klipper (Moonraker), PrusaLink, OctoPrint, Ultimaker, Elegoo or Raise3D printer, changing its address or key, or deactivating it no longer needs a container restart. ODIN picks the change up within about 10 seconds.
 - The Jobs list now shows when a print started at the printer was matched to a library file by name, as the job's details already did.
