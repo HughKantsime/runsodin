@@ -24,7 +24,7 @@ test('shrinking a fleet resets an out-of-range page',()=>{
  state.printers=Array.from({length:13},(_,i)=>printer(i+1));const view=render(<TVDashboard/>);act(()=>vi.advanceTimersByTime(30000));state.printers=[printer(1)];view.rerender(<TVDashboard/>);expect(screen.getByText('Printer 1')).toBeInTheDocument();expect(screen.getAllByTestId('tv-printer-card')).toHaveLength(1)
 })
 test('renders printing progress, job and ETA while disabled cameras have no video',()=>{
- state.printers=[printer(1,{gcode_state:'RUNNING',mc_percent:45,mc_remaining_time:75,gcode_file:'Test job',camera_url:'synthetic',camera_enabled:false})];render(<TVDashboard/>);expect(screen.getByTestId('tv-printer-status')).toHaveTextContent('Printing');expect(screen.getByTestId('tv-printer-progress')).toHaveTextContent('45%');expect(screen.getByTestId('tv-printer-job')).toHaveTextContent('Test job');expect(screen.getByText('ETA 1h 15m')).toBeInTheDocument();expect(document.querySelector('video')).toBeNull()
+ state.printers=[printer(1,{gcode_state:'RUNNING',last_seen:new Date().toISOString(),mc_percent:45,mc_remaining_time:75,gcode_file:'Test job',camera_url:'synthetic',camera_enabled:false})];render(<TVDashboard/>);expect(screen.getByTestId('tv-printer-status')).toHaveTextContent('Printing');expect(screen.getByTestId('tv-printer-progress')).toHaveTextContent('45%');expect(screen.getByTestId('tv-printer-job')).toHaveTextContent('Test job');expect(screen.getByText('ETA 1h 15m')).toBeInTheDocument();expect(document.querySelector('video')).toBeNull()
 })
 test('exit button and Escape navigate back to dashboard',()=>{
  render(<TVDashboard/>);fireEvent.click(screen.getByTitle('Exit TV Mode (Esc)'));fireEvent.keyDown(window,{key:'Escape'});expect(state.navigate.mock.calls).toEqual([['/'],['/']]);expect(screen.getByText('No active alerts')).toBeInTheDocument()
@@ -45,4 +45,27 @@ test('loading alert state does not assert no active alerts',()=>{
 })
 test('failed printer refresh suppresses cached fleet totals and cards',()=>{
  state.printers=[printer(1,{gcode_state:'RUNNING',hms_errors:[{code:'Synthetic HMS'}]})];state.printerError=true;render(<TVDashboard/>);expect(screen.queryByText('1/1 Printing')).not.toBeInTheDocument();expect(screen.queryByText('1 Error')).not.toBeInTheDocument();expect(screen.queryByTestId('tv-printer-card')).not.toBeInTheDocument();expect(screen.getByRole('alert')).toHaveTextContent('Printer data unavailable')
+})
+
+test.each([false, true])('TV shows Paused and keeps progress (fault %s)', fault => {
+  state.printers = [printer(1, { last_seen: new Date().toISOString(), gcode_state: 'PAUSE', mc_percent: 42,
+    hms_errors: fault ? [{ code: 'HMS-1' }] : [] })]
+  render(<TVDashboard />)
+  const label = screen.getByTestId('tv-printer-status')
+  expect(label).toHaveTextContent(/^Paused$/)
+  expect(label).toHaveClass('text-[var(--status-warning)]')
+  expect(label.previousElementSibling).toHaveClass('bg-[var(--status-warning)]')
+  expect(screen.getByTestId('tv-printer-progress')).toHaveTextContent('42%')
+  if (fault) expect(screen.getByText('HMS-1')).toBeVisible()
+})
+
+test.each([false, true])('Foundry TV keeps its original status and fault visibility (fault %s)', fault => {
+  document.documentElement.dataset.themeFamily = 'foundry'
+  try {
+    state.printers = [printer(1, { last_seen: new Date().toISOString(), gcode_state: 'PAUSE',
+      hms_errors: fault ? [{ code: 'HMS-1' }] : [] })]
+    render(<TVDashboard />)
+    expect(screen.getByTestId('tv-printer-status')).toHaveTextContent(fault ? 'Error' : 'Printing')
+    expect(screen.queryByText('HMS-1')).toBeNull()
+  } finally { delete document.documentElement.dataset.themeFamily }
 })

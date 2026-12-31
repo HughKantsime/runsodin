@@ -462,3 +462,11 @@ it('shows active job progress when REST explicitly reports no printer snapshot',
   mount(<PrinterCard printer={printer({ telemetry_at: null })} job={print({ progress_percent: 0 })} />)
   expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0')
 })
+
+it.each([false, true])('retains the Needs you badge and paused banner (fault %s)', fault => {
+  const paused = printer({ gcode_state: 'PAUSE', hms_errors: fault ? [{ code: 'HMS-1' }] : [] })
+  mount(<><PrinterCard printer={paused} /><NeedsYouBanner printers={[paused]} /></>)
+  expect(screen.getByText('Needs you', { selector: '.foundry-status' })).toHaveAttribute('data-status', 'needsYou')
+  const banner = screen.getByRole('region', { name: 'Needs you' })
+  expect(within(banner).getByRole('heading')).toHaveTextContent('Test press · Paused:')
+})

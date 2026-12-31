@@ -82,6 +82,7 @@ class AlertResponse(BaseModel):
 
 class AlertSummary(BaseModel):
     """Aggregated alert counts for dashboard widget."""
+    print_paused: int = 0
     print_failed: int = 0
     spool_low: int = 0
     maintenance_overdue: int = 0

@@ -3,7 +3,7 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { PrintControlsProvider } from '../../components/printers/PrintControls'
-import { fetchAPI } from '../../api'
+import { fetchAPI, printers } from '../../api'
 import PrinterDetail from './PrinterDetail'
 vi.mock('../../permissions', () => ({canDo: () => true, canAccessPage: () => false, getCurrentUser: () => ({ role: 'operator' })}))
 vi.mock('../../components/printers/MaintenanceBanner', () => ({default: () => null}))
@@ -55,4 +55,26 @@ test.each(['classic', 'foundry'])('%s paused detail offers Resume and confirms S
   fireEvent.click(screen.getByRole('button', { name: 'Confirm Stop' }))
   expect(fetchAPI).toHaveBeenCalledWith('/printers/9/stop', { method: 'POST' })
  } finally { vi.mocked(fetchAPI).mockClear(); document.documentElement.removeAttribute('data-theme-family') }
+})
+
+test.each([false, true])('Classic detail labels a named paused job Paused (fault %s)', async fault => {
+  vi.mocked(printers.get).mockResolvedValueOnce({ id: 9, name: 'Press', api_type: 'bambu', filament_slots: [],
+    gcode_state: 'PAUSE', current_print_display_name: 'Bracket', last_seen: new Date().toISOString(),
+    hms_errors: fault ? [{ code: 'HMS-1' }] : [] } as any)
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/printers/9']}>
+    <Routes><Route path="/printers/:id" element={<PrinterDetail />} /></Routes>
+  </MemoryRouter></QueryClientProvider>)
+  const label = await screen.findByText('Paused')
+  expect(label.parentElement).toHaveClass('text-[var(--status-warning)]')
+  expect(label.previousElementSibling).toHaveClass('bg-[var(--status-warning)]')
+  expect(screen.queryByText(/^(error|printing)$/i)).toBeNull()
+})
+
+test.each([['OFFLINE', 'Offline'], ['IDLE', 'active']])('Classic detail shows %s even with a stale name', async (gcode_state, label) => {
+  vi.mocked(printers.get).mockResolvedValueOnce({ id: 9, name: 'Press', api_type: 'bambu', filament_slots: [],
+    gcode_state, current_print_display_name: 'Old job', last_seen: new Date().toISOString() } as any)
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/printers/9']}>
+    <Routes><Route path="/printers/:id" element={<PrinterDetail />} /></Routes>
+  </MemoryRouter></QueryClientProvider>)
+  expect(await screen.findByText(label, { selector: 'span.font-medium' })).toBeVisible()
 })

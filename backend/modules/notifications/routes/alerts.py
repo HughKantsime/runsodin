@@ -20,7 +20,7 @@ from core.rbac import AGENT_READ_SCOPE, AGENT_WRITE_SCOPE, require_any_scope, re
 from core.responses import build_next_actions, next_action
 from core.base import AlertType, AlertSeverity
 from core.models import SystemConfig
-from modules.notifications.alert_conditions import DASHBOARD_TYPES, conditions, dashboard_query
+from modules.notifications.alert_conditions import DASHBOARD_TYPES, conditions, current_dashboard_alerts, dashboard_query
 from modules.notifications.alert_copy import alert_job_names
 from modules.notifications.models import Alert, AlertPreference, stored_classification_matches
 from modules.inventory.models import Spool
@@ -179,7 +179,7 @@ async def list_alerts(
         query = query.filter(Alert.is_dismissed.is_not(True))
 
     if dashboard or current_only:
-        query = dashboard_query(query)
+        query = dashboard_query(query, include_pauses=current_only and alert_type == "print_paused")
     if needs_you:
         # One current cause per printer, regardless of how much history a noisy
         # printer has. No global limit that can hide another printer's pause.
@@ -213,7 +213,7 @@ async def list_alerts(
                 causes.setdefault(alert.printer_id, alert)
         alerts = list(causes.values())
     if current_only:
-        alerts = [a for a in alerts if active.get(a.id) is not False]
+        alerts = list(current_dashboard_alerts(alerts, active))
         start = max(offset, 0)
         alerts = alerts[start:start + limit if limit >= 0 else None]
 
@@ -272,11 +272,14 @@ async def get_alert_summary(
     if not current_user:
         raise HTTPException(status_code=401, detail="Not authenticated")
 
-    base = dashboard_query(db.query(Alert).filter(Alert.user_id == current_user["id"]))
+    owned = db.query(Alert).filter(Alert.user_id == current_user["id"])
+    base = dashboard_query(owned, include_pauses=current_only)
+    paused = 0
     if current_only:
-        rows = base.options(joinedload(Alert.printer), joinedload(Alert.spool)).all()
+        rows = base.options(joinedload(Alert.printer), joinedload(Alert.spool), joinedload(Alert.job)).all()
         active = conditions(db, rows, current_user)
-        kinds = [row.alert_type.lower() for row in rows if active.get(row.id) is not False]
+        kinds = [row.alert_type.lower() for row in current_dashboard_alerts(rows, active)]
+        paused = kinds.count("print_paused")
         failed, spool, maint = (kinds.count(kind) for kind in DASHBOARD_TYPES)
     else:
         kind = func.lower(cast(Alert.alert_type, String))
@@ -287,7 +290,8 @@ async def get_alert_summary(
         print_failed=failed,
         spool_low=spool,
         maintenance_overdue=maint,
-        total=failed + spool + maint
+        print_paused=paused,
+        total=paused + failed + spool + maint,
     )
 
 

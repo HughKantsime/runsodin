@@ -334,6 +334,39 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
 
+  it.each([320, 375, 1280])('separates the Classic dashboard state and temperatures at %ipx', async width => {
+    const { PrinterCard: DashboardCard } = await vi.importActual<typeof import('../pages/dashboard/Dashboard')>('../pages/dashboard/Dashboard')
+    document.documentElement.dataset.themeFamily = 'classic'
+    const printer = { id: 1, name: 'Press', last_seen: new Date().toISOString(), gcode_state: 'PAUSE',
+      nozzle_temp: 215, nozzle_target_temp: 220, bed_temp: 100, bed_target_temp: 105 }
+    const page = await browser.newPage({ viewport: { width, height: 844 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      for (const locale of ['en', 'de', 'es', 'it', 'ja'] as const) {
+        localStorage.setItem('odin-locale', locale)
+        const view = mount(<I18nProvider localOnly>
+          <DashboardCard printer={printer} hasCamera={false} onCameraClick={noop} onClick={noop} />
+        </I18nProvider>)
+        await page.setContent(`<!doctype html><html data-theme-family="classic"><style>${css}</style>
+          <body class="p-4 md:p-6 md:ml-64"><div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">${view.container.innerHTML}</div></body></html>`)
+        const footer = page.locator('.dashboard-printer-card > div:last-child')
+        const readings = footer.locator('.printer-number')
+        const state = footer.locator('.rounded-full + span')
+        const label = (await state.boundingBox())!
+        const temps = (await readings.boundingBox())!
+        expect(temps.x >= label.x + label.width + 6 || temps.y >= label.y + label.height + 6, locale).toBe(true)
+        expect(await readings.evaluate(el => {
+          const row = getComputedStyle(el.parentElement!)
+          return row.flexWrap === 'wrap' && parseFloat(row.columnGap) > 0 && parseFloat(row.rowGap) > 0
+        }), locale).toBe(true)
+        expect(await state.textContent()).toBe(translator(locale)('printers.paused'))
+        expect(await footer.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+        expect(await readings.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+        view.unmount()
+      }
+    } finally { localStorage.removeItem('odin-locale'); await page.close() }
+  })
+
   it.each(['classic', 'foundry', 'fjord'])('fits a starting-count review on a %s phone', async family => {
     document.documentElement.dataset.themeFamily = family
     vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 639px)' }))

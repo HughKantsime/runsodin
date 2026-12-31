@@ -144,6 +144,11 @@ describe.each(['classic', 'fjord'])('%s printer card', family => {
   const label = screen.getByTestId('printer-status')
   expect(label).toHaveTextContent(footer)
   expect(label.parentElement).toHaveAttribute('data-printer-state', badgeState)
+  if (footer === 'Paused') {
+   expect(label).toHaveClass('text-[var(--status-warning)]')
+   expect(label.previousElementSibling).toHaveClass('bg-[var(--status-warning)]')
+   expect(label.parentElement).not.toHaveTextContent(/Error|Printing/)
+  }
   if (footer === 'Error') {
    expect(label).toHaveClass('text-[var(--status-failed)]')
    expect(label.previousElementSibling).toHaveClass('bg-[var(--status-failed)]')

@@ -16,6 +16,7 @@ import ActiveHms from '../../components/printers/ActiveHms'
 import PrinterDetectionLink from '../../components/printers/PrinterDetectionLink'
 import PrinterNumber from '../../components/ui/PrinterNumber'
 import { useFoundry } from '../../hooks/themePreferences'
+import { classicPrinterState, printerStateLabel } from '../../utils/classicPrinterState'
 import { PrinterStatusBadge } from '../../components/ui/StatusBadge'
 import { PrinterDetailOverview } from '../../components/foundry/PrinterSurfaces'
 import type { PrintJob } from '../../types'
@@ -123,6 +124,7 @@ export default function PrinterDetail() {
 
   const rack = isRackPrinter(printer)
   const online = isOnline(printer)
+  const state = classicPrinterState(printer, 'active')
   const connectionHelp = !online && printer.connection_issue && (
     <p className={foundry ? 'col-span-full text-sm' : 'mb-3 text-sm'}>{connectionFailureMessage(printer.connection_issue, printer.api_type ?? 'bambu', null, t, 'detail')}</p>
   )
@@ -147,7 +149,7 @@ export default function PrinterDetail() {
       {/* Header */}
       <PageHeader icon={Printer} title={printer.name} helpLabel={t('detail.help_title')} subtitle={`${printer.model || t('common.printer')}${printer.api_host ? ' @ ' + printer.api_host : ''}`}>
         <SupportLevelBadge printer={printer} />
-        {foundry ? <PrinterStatusBadge localized printer={printer} /> : <StatusBadge localized status={online ? (currentJobName ? 'printing' : 'active') : 'error'} />}
+        {foundry ? <PrinterStatusBadge localized printer={printer} /> : <StatusBadge localized status={state} label={state === 'active' ? undefined : printerStateLabel(state, t)} />}
       </PageHeader>
       {foundry && connectionHelp}
 

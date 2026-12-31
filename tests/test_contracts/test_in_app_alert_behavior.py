@@ -242,7 +242,7 @@ def test_live_conditions_share_one_maintenance_lookup_and_preserve_history(alert
     assert before['Synthetic alert 703'] is None
     assert before['printer_offline'] is False
     assert all(before[k] is True for k in ('print_paused', 'printer_error', 'spool_low', 'maintenance_overdue'))
-    assert client.get('/alerts/summary?current_only=true').json()['total'] == 3
+    assert client.get('/alerts/summary?current_only=true').json()['total'] == 4
 
     printer.gcode_state = 'IDLE'
     printer.hms_errors = '[]'
@@ -325,6 +325,58 @@ def test_due_soon_service_that_became_overdue_and_an_archived_spool(alert_client
     assert read() | {'Soon': True, 'Low': True} == read()
     spool.status = SpoolStatus.ARCHIVED
     assert read()['Low'] is False
+
+
+def test_current_pauses_match_the_dashboard_link_before_paging(alert_client, review_db):
+    from modules.notifications.models import Alert
+    from modules.printers.models import Printer
+
+    client, _ = alert_client
+    now = datetime.utcnow()
+    first, second = (review_db.get(Printer, pid) for pid in (9, 10))
+    for printer in (first, second):
+        printer.last_seen = now
+        printer.gcode_state = 'PAUSE'
+
+    def pause(printer, title, user=3, **fields):
+        review_db.add(Alert(user_id=user, printer_id=printer.id, title=title, created_at=now,
+                            alert_type='print_paused', severity='warning', **fields))
+
+    link = '/alerts?dashboard=true&current_only=true&alert_type=print_paused'
+
+    def check(*titles):
+        review_db.commit()
+        assert client.get('/alerts/summary?current_only=true').json() == {
+            'print_paused': len(titles), 'print_failed': 1, 'spool_low': 0,
+            'maintenance_overdue': 0, 'total': 1 + len(titles),
+        }
+        assert [a['title'] for a in client.get(link).json()] == list(titles)
+
+    pause(first, 'Read', is_read=True)
+    pause(first, 'Dismissed', is_dismissed=True)
+    pause(first, 'Other user', user=5)
+    review_db.execute(text("UPDATE jobs SET status='completed' WHERE id=13"))
+    pause(first, 'Previous job', job_id=13)
+    check()
+    pause(first, 'Pause')
+    check('Pause')
+    pause(first, 'Reminder')
+    check('Reminder')
+    pause(second, 'Second')
+    check('Second', 'Reminder')
+    assert client.get(link + '&limit=1&offset=1').json()[0]['title'] == 'Reminder'
+    assert [a['id'] for a in client.get('/alerts?dashboard=true').json()] == [702]
+    summary = client.get('/alerts/summary').json()
+    assert summary['print_paused'] == 0 and summary['total'] == 1
+    first.gcode_state = 'RUNNING'
+    check('Second')
+    second.gcode_state = 'FINISH'
+    check()
+    second.gcode_state = 'UNKNOWN'
+    check()
+    second.gcode_state = 'PAUSE'
+    second.last_seen = now - timedelta(hours=1)
+    check()
 
 
 def test_needs_you_chooses_latest_unresolved_cause_per_printer(alert_client, review_db):

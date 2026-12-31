@@ -674,3 +674,12 @@ test.each(['read', 'dismiss'])('%s updates cached lists by tab and user while of
   expect(rows('dismissed')).toHaveLength(1)
   expect(rows('unread', 8)).toEqual([row])
 })
+
+test('the paused print link requests only current pause alerts', async () => {
+  vi.mocked(api.list).mockResolvedValueOnce([{ ...row, alert_type: 'print_paused', condition_active: true }] as any)
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/alerts?filter=current&alert_type=print_paused']}>
+    <Alerts />
+  </MemoryRouter></QueryClientProvider>)
+  expect(await screen.findByText('Still the case')).toBeVisible()
+  expect(api.list).toHaveBeenCalledWith({ dashboard: true, current_only: true, alert_type: 'print_paused', limit: 25, offset: 0 })
+})

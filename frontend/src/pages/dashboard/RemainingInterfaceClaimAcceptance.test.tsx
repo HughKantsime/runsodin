@@ -38,9 +38,9 @@ const due = { task_name: 'Lubricate rails', status: 'overdue', progress_percent:
 beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); api.language.mockResolvedValue({}) })
 afterEach(() => { cleanup(); clients.forEach(c => c.clear()); clients.length = 0; vi.restoreAllMocks() })
 
-it('F16-16.5-01 exposes the advertised five locale codes and 8431 English keys', () => {
+it('F16-16.5-01 exposes the advertised five locale codes and 8434 English keys', () => {
   expect(LANGUAGES.map(l => l.code).sort()).toEqual(['de','en','es','it','ja'])
-  expect(Object.keys(en)).toHaveLength(8431)
+  expect(Object.keys(en)).toHaveLength(8434)
   for (const catalog of Object.values(catalogs)) {
     expect(Object.values(catalog).every(value => typeof value === 'string' && value.length > 0)).toBe(true)
     expect(Object.keys(catalog).sort()).toEqual(Object.keys(en).sort())
@@ -117,4 +117,14 @@ it('links the unread subset separately from current warnings and the full histor
   expect(await screen.findByRole('link', { name: /Unread alerts for failed prints.*400/ })).toHaveAttribute('href', '/alerts?filter=dashboard')
   expect(await screen.findByRole('link', { name: /Alert history/ })).toHaveAttribute('href', '/alerts')
   expect(screen.getByRole('link', { name: /1 Spool Low alert/ })).toHaveAttribute('href', '/alerts?filter=current&alert_type=spool_low')
+})
+
+it('links a paused print even when it is the only current warning', async () => {
+  const { client } = showDashboard()
+  client.setQueryData(['alert-summary'], { total: 1, print_paused: 1, print_failed: 0, spool_low: 0, maintenance_overdue: 0 })
+  const link = await screen.findByRole('link', { name: '1 paused print' })
+  expect(link).toHaveAttribute('href', '/alerts?filter=current&alert_type=print_paused')
+  expect(link.querySelector('svg')).toHaveClass('text-[var(--status-warning)]')
+  client.setQueryData(['alert-summary'], { total: 3, print_paused: 2, print_failed: 1, spool_low: 0, maintenance_overdue: 0 })
+  expect(await screen.findByRole('link', { name: '2 paused prints' })).toBe(link.parentElement!.firstElementChild)
 })

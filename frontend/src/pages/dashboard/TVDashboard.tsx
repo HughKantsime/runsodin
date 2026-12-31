@@ -1,6 +1,8 @@
 import type { DisplayClient, DisplayRead } from '../../api/display'
 import { useTranslation } from '../../contexts/I18nContext'
 import ActiveHms from '../../components/printers/ActiveHms'
+import { useFoundry } from '../../hooks/themePreferences'
+import { classicPrinterState, printerStateDot, printerStateLabel } from '../../utils/classicPrinterState'
 import { hmsFaults } from '../../utils/hms'
 import PageState from '../../components/ui/PageState'
 import { displayName } from '../../utils/displayName'
@@ -46,9 +48,9 @@ function TVCameraStream({ cameraId }: { cameraId: number }) {
 
 function TVPrinterCard({ printer, display }: { printer: any; display?: DisplayClient }) {
   const { t } = useTranslation()
-  const online = isOnline(printer)
+  const foundry = useFoundry()
   const isPrinting = isActivePrintState(printer)
-  const hasError = hmsFaults(printer.hms_errors).length > 0
+  const fault = hmsFaults(printer.hms_errors)[0]
   const hasCamera = (!display || display.cameras) && printer.camera_url && printer.camera_enabled !== false
   const progress = printer.mc_percent || 0
   const remaining = printer.mc_remaining_time
@@ -62,8 +64,9 @@ function TVPrinterCard({ printer, display }: { printer: any; display?: DisplayCl
     return t('detail.hours', { hours: Math.floor(minutes / 60), minutes: Math.round(minutes % 60) })
   }
 
-  const statusColor = hasError ? 'bg-red-500' : isPrinting ? 'bg-[var(--status-completed)]' : online ? 'bg-yellow-500' : 'bg-[var(--brand-text-muted)]'
-  const statusLabel = hasError ? t('common.error') : isPrinting ? t('printers.printing') : online ? t('printers.idle') : t('printers.offline')
+  const state = foundry
+    ? fault ? 'error' : isPrinting ? 'printing' : isOnline(printer) ? 'idle' : 'offline'
+    : classicPrinterState(printer)
 
   return (
     <div
@@ -92,8 +95,8 @@ function TVPrinterCard({ printer, display }: { printer: any; display?: DisplayCl
         <div className="flex items-center justify-between mb-2">
           <h3 className="font-display font-bold text-lg [overflow-wrap:anywhere]">{hasCamera ? cameraLabel(printer) : printer.nickname || printer.name}</h3>
           <div className="flex items-center gap-1.5 shrink-0">
-            <div className={`w-2.5 h-2.5 rounded-full ${statusColor}`} />
-            <span data-testid="tv-printer-status" className="text-sm text-[var(--brand-text-secondary)]">{statusLabel}</span>
+            <div className={`w-2.5 h-2.5 rounded-full ${printerStateDot[state]}`} />
+            <span data-testid="tv-printer-status" className={state === 'paused' ? 'text-sm text-[var(--status-warning)]' : 'text-sm text-[var(--brand-text-secondary)]'}>{printerStateLabel(state, t)}</span>
           </div>
         </div>
 
@@ -111,10 +114,10 @@ function TVPrinterCard({ printer, display }: { printer: any; display?: DisplayCl
           </div>
         )}
 
-        {hasError && !isPrinting && (
+        {fault && (!isPrinting || state === 'paused') && (
           <div className="mt-auto flex items-center gap-2 text-[var(--status-failed)] text-sm">
             <AlertTriangle size={14} />
-            <span className="truncate">{hmsFaults(printer.hms_errors)[0]?.code || t('common.error')}</span>
+            <span className="truncate">{fault.code || t('common.error')}</span>
           </div>
         )}
       </div>
