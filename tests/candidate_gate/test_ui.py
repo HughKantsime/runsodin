@@ -561,8 +561,10 @@ def test_compiled_tv_failure_retry_and_fleet_counts(role_page_factory):
     printers[0].update(gcode_state='RUNNING',mc_percent=45,mc_remaining_time=75,gcode_file='Synthetic TV job')
     printers[-1].update(gcode_state='PAUSE',hms_errors=[{'code':'Synthetic HMS'}])
     def printer_list(route):
+        from datetime import datetime,timezone
         if state['failed']:route.fulfill(status=503,json={'detail':'Synthetic unavailable'})
-        else:route.fulfill(json=printers)
+        # A printer counts only while its last report is fresh, so stamp every answer.
+        else:route.fulfill(json=[dict(printer,last_seen=datetime.now(timezone.utc).isoformat()) for printer in printers])
     page.route('**/api/printers?*',printer_list)
     page.route('**/api/alerts/summary',lambda route:route.fulfill(status=503,json={'detail':'Synthetic unavailable'}))
     _goto(page,'/tv')
@@ -572,8 +574,10 @@ def test_compiled_tv_failure_retry_and_fleet_counts(role_page_factory):
     expect(page.get_by_text('0/0 Printing',exact=True)).to_have_count(0)
     state['failed']=False
     page.get_by_role('button',name='Retry printer data',exact=True).click()
-    expect(page.get_by_text('2/13 Printing',exact=True)).to_be_visible(timeout=20_000)
-    expect(page.get_by_text('1 Error',exact=True)).to_be_visible()
+    # Classic counts a paused printer as paused, also when a fault explains the pause.
+    expect(page.get_by_text('1/13 Printing',exact=True)).to_be_visible(timeout=20_000)
+    expect(page.get_by_text('1 Paused',exact=True)).to_be_visible()
+    expect(page.get_by_text('1 Error',exact=True)).to_have_count(0)
     expect(page.get_by_test_id('tv-printer-card')).to_have_count(12)
     expect(page.get_by_test_id('tv-printer-job')).to_have_text('Synthetic TV job')
     expect(page.get_by_text('ETA 1h 15m',exact=True)).to_be_visible()
