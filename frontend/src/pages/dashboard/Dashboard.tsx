@@ -140,7 +140,7 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
       </div>
       {/* Bottom status bar */}
       <div className="px-3 md:px-4 py-2 md:py-3 bg-[var(--brand-content-bg)] border-t border-[var(--brand-card-border)]">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className={clsx('flex items-center justify-between text-xs', !foundry && 'flex-wrap gap-2')}>
         <div className="flex items-center gap-2">
           {!foundry && <div className="flex items-center gap-1.5">
             <div className={`w-1.5 h-1.5 rounded-full ${statusColor}`}></div>
@@ -161,7 +161,7 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
             </button>
           )}
         </div>
-        <div className="printer-number flex flex-wrap min-w-0 items-center gap-3 text-[var(--brand-text-secondary)]">
+        <div className={clsx('printer-number flex items-center gap-3 text-[var(--brand-text-secondary)]', !foundry && 'flex-wrap min-w-0')}>
           {nozTemp != null && (
             <PrinterNumber as="span" className={isHeating ? "text-orange-400" : ""} title={t('card.nozzle', { temp: nozTarget > 0 ? `${nozTemp}°/${nozTarget}` : nozTemp })}>
               {t('printers.nozzle_temp')} {nozTemp}°{nozTarget > 0 ? `/${nozTarget}°` : ''}

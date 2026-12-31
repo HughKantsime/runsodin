@@ -9,10 +9,54 @@ vi.mock('../../hooks/useWebRTC',()=>({default:()=>({videoRef:{current:null},stat
 const printer=(id:number,extra={})=>({id,name:`Printer ${id}`,online:true,gcode_state:'IDLE',...extra})
 beforeEach(()=>{vi.useFakeTimers();vi.setSystemTime(new Date('2026-10-11T12:00:00Z'));state.printers=[];state.alerts={print_failed:0,spool_low:0,maintenance_overdue:0,total:0};state.navigate.mockReset();state.retry.mockReset();state.printerError=false;state.alertError=false;state.loading=false;state.alertLoading=false})
 afterEach(()=>{cleanup();vi.useRealTimers()})
-test('fleet totals include paused jobs and errors outside the visible page',()=>{
- state.printers=Array.from({length:13},(_,i)=>printer(i+1));state.printers[0].gcode_state='RUNNING';state.printers[12]={...state.printers[12],gcode_state:'PAUSE',hms_errors:[{code:'Synthetic HMS'}]};state.alerts={print_failed:1,spool_low:1,maintenance_overdue:0,total:2};render(<TVDashboard/>);
- expect(screen.getByText('2/13 Printing')).toBeInTheDocument();expect(screen.getByText('1 Error')).toBeInTheDocument();expect(screen.getByText('2 Active Alerts')).toBeInTheDocument();expect(screen.getAllByTestId('tv-printer-card')).toHaveLength(12)
+test('Classic fleet totals include paused jobs outside the visible page', () => {
+  const last_seen = new Date().toISOString()
+  state.printers = Array.from({ length: 13 }, (_, i) => printer(i + 1, { last_seen }))
+  state.printers[0].gcode_state = 'RUNNING'
+  state.printers[12] = printer(13, { last_seen, gcode_state: 'PAUSE', hms_errors: [{ code: 'Synthetic HMS' }] })
+  state.alerts = { print_failed: 1, spool_low: 1, maintenance_overdue: 0, total: 2 }
+  render(<TVDashboard />)
+  expect(screen.getByText('1/13 Printing')).toBeInTheDocument()
+  expect(screen.getByText('1 Paused')).toBeInTheDocument()
+  expect(screen.queryByText('1 Error')).toBeNull()
+  expect(screen.getByText('2 Active Alerts')).toBeInTheDocument()
+  expect(screen.getAllByTestId('tv-printer-card')).toHaveLength(12)
 })
+
+test.each(['classic', 'foundry'])('%s TV counts a paused printer with a fault in the fleet header', family => {
+  document.documentElement.dataset.themeFamily = family
+  try {
+    const last_seen = new Date().toISOString()
+    state.printers = [
+      ...[1, 2, 3].map(id => printer(id, { last_seen, gcode_state: 'RUNNING' })),
+      printer(4, { last_seen, gcode_state: 'PAUSE', hms_errors: [{ code: 'HMS-1' }] }),
+      printer(5, { last_seen }),
+    ]
+    render(<TVDashboard />)
+    if (family === 'foundry') {
+      expect(screen.getByText('4/5 Printing')).toBeVisible()
+      expect(screen.getByText('1 Error')).toBeVisible()
+      expect(screen.queryByText('1 Paused')).toBeNull()
+    } else {
+      expect(screen.getByText('3/5 Printing')).toBeVisible()
+      expect(screen.getByText('1 Paused')).toHaveClass('text-[var(--status-warning)]')
+      expect(screen.queryByText('1 Error')).toBeNull()
+    }
+  } finally { cleanup(); delete document.documentElement.dataset.themeFamily }
+})
+
+test('Classic TV ignores an offline fault and counts a printer needing attention without a fault', () => {
+  state.printers = [printer(1, { last_seen: null, gcode_state: 'RUNNING', hms_errors: [{ code: 'Old fault' }] })]
+  const view = render(<TVDashboard />)
+  expect(screen.getByTestId('tv-printer-status')).toHaveTextContent('Offline')
+  expect(screen.queryByText('1 Error')).toBeNull()
+  expect(screen.getByText('0/1 Printing')).toBeVisible()
+  expect(screen.queryByText('0 Paused')).toBeNull()
+  state.printers = [printer(2, { last_seen: new Date().toISOString(), display_state: 'needs_attention' })]
+  view.rerender(<TVDashboard />)
+  expect(screen.getByText('1 Error')).toBeVisible()
+})
+
 test('rotates twelve-card pages every thirty seconds, wraps and clears timers on exit',()=>{
  state.printers=Array.from({length:13},(_,i)=>printer(i+1));const view=render(<TVDashboard/>);
  act(()=>vi.advanceTimersByTime(29999));expect(screen.getAllByTestId('tv-printer-card')).toHaveLength(12);

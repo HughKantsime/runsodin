@@ -327,6 +327,35 @@ def test_due_soon_service_that_became_overdue_and_an_archived_spool(alert_client
     assert read()['Low'] is False
 
 
+def test_current_dashboard_lists_latest_pause_with_failures_before_paging(alert_client, review_db):
+    from modules.notifications.models import Alert
+    from modules.printers.models import Printer
+
+    client, _ = alert_client
+    printer = review_db.get(Printer, 9)
+    printer.last_seen = datetime.utcnow()
+    printer.gcode_state = 'PAUSE'
+    for minute in (1, 2):
+        review_db.add(Alert(id=710 + minute, user_id=3, printer_id=9, alert_type='print_paused',
+                            severity='warning', title='Paused', created_at=datetime(2026, 10, 12, 0, minute)))
+    review_db.commit()
+
+    def ids(query):
+        response = client.get('/alerts?dashboard=true' + query)
+        assert response.status_code == 200
+        return [a['id'] for a in response.json()]
+
+    current = '&current_only=true'
+    rows = ids(current)
+    assert rows == [712, 702]
+    assert len(rows) == client.get('/alerts/summary?current_only=true').json()['total']
+    assert ids(current + '&limit=1') == [712]
+    assert ids(current + '&limit=1&offset=1') == [702]
+    assert ids(current + '&alert_type=print_failed') == [702]
+    assert ids(current + '&alert_type=PRINT_PAUSED') == [712]
+    assert ids('') == [702]
+
+
 def test_current_pauses_match_the_dashboard_link_before_paging(alert_client, review_db):
     from modules.notifications.models import Alert
     from modules.printers.models import Printer

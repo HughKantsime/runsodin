@@ -135,6 +135,7 @@ export default function TVDashboard({ display }: { display?: DisplayClient }) {
   const { t, formatLocale } = useTranslation()
   const navigate = useNavigate()
   const branding = useBranding()
+  const foundry = useFoundry()
   const [currentTime, setCurrentTime] = useState(new Date())
   const [page, setPage] = useState(0)
 
@@ -173,8 +174,20 @@ export default function TVDashboard({ display }: { display?: DisplayClient }) {
 
   const allPrinters = printerList || []
   const totalPages = Math.max(1, Math.ceil(allPrinters.length / CARDS_PER_PAGE))
-  const printingCount = allPrinters.filter(p => isActivePrintState(p)).length
-  const errorCount = allPrinters.filter(p => hmsFaults(p.hms_errors).length > 0).length
+  let printingCount = 0
+  let pausedCount = 0
+  let errorCount = 0
+  for (const printer of allPrinters) {
+    if (foundry) {
+      if (isActivePrintState(printer)) printingCount++
+      if (hmsFaults(printer.hms_errors).length) errorCount++
+    } else {
+      const state = classicPrinterState(printer)
+      if (state === 'printing') printingCount++
+      if (state === 'paused') pausedCount++
+      if (state === 'error') errorCount++
+    }
+  }
   const unreadAlerts = alertSummary?.total ?? 0
 
   // Reset and restart auto-pagination timer
@@ -209,6 +222,7 @@ export default function TVDashboard({ display }: { display?: DisplayClient }) {
           </h1>
           <div className="flex items-center gap-4 text-sm">
             {!printersLoading && !printersError && <span className="text-[var(--status-completed)] font-medium">{t('display.printing', { printing: printingCount, total: allPrinters.length })}</span>}
+            {!printersError && pausedCount > 0 && <span className="text-[var(--status-warning)] font-medium">{t('display.paused', { count: pausedCount })}</span>}
             {!printersError && errorCount > 0 && <span className="text-[var(--status-failed)] font-medium">{t('display.errors', { count: errorCount })}</span>}
           </div>
         </div>

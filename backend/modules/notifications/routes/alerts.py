@@ -166,6 +166,8 @@ async def list_alerts(
             stored_classification_matches(Alert.severity, enum_filter(severity, AlertSeverity, "severity"))
         )
     if alert_type:
+        if current_only and alert_type == AlertType.PRINT_PAUSED.name:
+            alert_type = AlertType.PRINT_PAUSED.value
         query = query.filter(
             stored_classification_matches(Alert.alert_type, enum_filter(alert_type, AlertType, "alert_type"))
         )
@@ -179,7 +181,7 @@ async def list_alerts(
         query = query.filter(Alert.is_dismissed.is_not(True))
 
     if dashboard or current_only:
-        query = dashboard_query(query, include_pauses=current_only and alert_type == "print_paused")
+        query = dashboard_query(query, include_pauses=current_only)
     if needs_you:
         # One current cause per printer, regardless of how much history a noisy
         # printer has. No global limit that can hide another printer's pause.

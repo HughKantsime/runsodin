@@ -38,6 +38,14 @@ it.each([['RUNNING', 'Printing'], ['PAUSE', 'Needs you'], ['IDLE', 'Ready'], ['O
  for (const badge of screen.getAllByText(label)) expect(badge).toHaveClass('foundry-status')
 })
 
+it('keeps the original Foundry footer and temperature layout', () => {
+ document.documentElement.dataset.themeFamily = 'foundry'
+ const { container } = render(<PrinterCard printer={{ ...printer, gcode_state: 'PAUSE', nozzle_temp: 215 }} {...props} />)
+ const readings = container.querySelector('.dashboard-printer-card > div:last-child .printer-number')
+ expect(readings).toHaveClass('printer-number flex items-center gap-3 text-[var(--brand-text-secondary)]', { exact: true })
+ expect(readings?.parentElement).toHaveClass('flex items-center justify-between text-xs', { exact: true })
+})
+
 it.each([['RUNNING', 'Printing'], ['IDLE', 'Idle'], ['OFFLINE', 'Offline']])('restores Classic status %s in both header and footer with original styling', (state, label) => {
  render(<PrinterCard printer={{ ...printer, gcode_state: state }} {...props} />)
  const labels = screen.getAllByText(label)
