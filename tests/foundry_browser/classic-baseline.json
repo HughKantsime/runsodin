@@ -63,7 +63,7 @@
     "frontend/src/pages/archives/Timelapses.tsx": "1e1a21c49c49b882524c6255453e6d036d8b46b9edc725d2fddfedfe76c60d4c",
     "frontend/src/pages/dashboard/Dashboard.tsx": "03e97774f986c881facd92b08277d46555d37987779b29dacd01ee9d38be1037",
     "frontend/src/pages/dashboard/Overlay.tsx": "7d3238c744f45b5d092c4ee7f88fa7d50e0b9afe9599f6ae559df0e0dd930680",
-    "frontend/src/pages/dashboard/TVDashboard.tsx": "382199d889c6e0961cf333e60eefc53c3a6e9f3e88989d8a69a8284c5da95b56",
+    "frontend/src/pages/dashboard/TVDashboard.tsx": "a8fcf6e6280e03c7800cd1366a47d11f857c81a03d6042b9febcc760952a4d9d",
     "frontend/src/pages/education/EducationWorkbench.tsx": "4da62dc39bbb8fa316a5989c6833b9acfedaccf23f2631569f5e543bbb158cfe",
     "frontend/src/pages/inventory/Consumables.tsx": "da07f005e491ffc400cec6aef4809606a7cb6a9e6f0cc1b317278e88208819f9",
     "frontend/src/pages/inventory/Spools.tsx": "69a9c84e41d75c39262763fc17edef2eedd0d98a551dce4a389d8923e565b65a",
