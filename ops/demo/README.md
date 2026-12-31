@@ -167,6 +167,8 @@ Review windows** — the pager filter lives outside this script.
 - No GHCR / ASC / prod-X-API-Key — `ops/demo/.env` must be a fresh keypair.
 - No inbound MQTT from real printers — mosquitto is on the `demo` bridge network only.
 - `noindex` — `robots.txt` in this directory must be served at the demo origin root.
+- Not read-only — a signed-in reviewer can change what their role allows. `ODIN_DEMO_MODE=1` is set but
+  the backend does not read it. The nightly reset undoes changes where it is scheduled.
 
 ## Hugh-handoff checklist (deliverable 1)
 

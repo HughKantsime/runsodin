@@ -25,8 +25,8 @@ spec:
               number: 8000
 ---
 # Stamps every response from the demo origin with hardening headers.
-# Mutating-method rejection is enforced by the backend (ODIN_DEMO_MODE=1
-# rejects writes/uploads/rotations) — documented in ops/demo/README.md.
+# Nothing here or in the backend rejects writes: a signed-in reviewer can change
+# what their role allows. ODIN_DEMO_MODE has no effect. See ops/demo/README.md.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
