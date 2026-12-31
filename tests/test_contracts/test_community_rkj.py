@@ -110,8 +110,11 @@ def test_moonraker_sensor_objects_are_encoded(monkeypatch):
 def test_moonraker_completion_dispatch_uses_real_module(monkeypatch):
     from modules.printers.monitors import moonraker_monitor
     from modules.printers import dispatch
+    from core import scheduler_settings
     attempt = Mock()
     monkeypatch.setattr(dispatch, 'attempt_dispatch', attempt)
+    # This test has no database to hold the switch.
+    monkeypatch.setattr(scheduler_settings, 'auto_dispatch_enabled', lambda *a, **kw: True)
     monkeypatch.setattr(moonraker_monitor.time, 'sleep', lambda _: None)
     monitor = moonraker_monitor.MoonrakerMonitor(9, 'test', '192.168.1.44')
     monitor._try_dispatch()
