@@ -105,6 +105,11 @@
       "version": "2.13.1",
       "image_digest": "sha256:43909c041f1663171ef9c9773881100cfa081678c254b01604a67c26d24ef347",
       "schema_era": 104
+    },
+    {
+      "version": "2.14.0",
+      "image_digest": "sha256:0c08738b6403ec8e416a75ef01d13b8d7591c7309e11c49a06847d1a074bd9f4",
+      "schema_era": 119
     }
   ]
 }
