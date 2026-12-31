@@ -246,6 +246,7 @@ def test_delayed_automatic_start(farm, monkeypatch, duration, seconds, allowed):
     identity = build_identity(creds, key)
     claim = dispatch_claims.acquire(db.get_bind(), 201, 202, identity.target_key, identity.configuration_key, "a"*64)
     assert claim.status == "acquired"
+    monkeypatch.setenv("AUTO_DISPATCH", "true")
     marker = dispatch._automatic.set("idle")
     try:
         result = _check_attempt(db.get_bind(), token=claim.token, job=job, creds=creds, key=key,

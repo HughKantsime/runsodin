@@ -83,8 +83,6 @@ def _reason(db, printer_id, attempt, admitting, before_upload):
     from core import pending_print_ends
     if pending_print_ends.start_pending(printer_id):
         return "busy_or_waiting_for_plate"
-    if not auto_dispatch_enabled():
-        return "automatic_sending_off"
     if not idle_start_enabled(db):
         return "idle_start_off"
     printer = db.get(Printer, printer_id)
@@ -136,8 +134,13 @@ def _reason(db, printer_id, attempt, admitting, before_upload):
             return "shutting_down"
 
 
-def refusal(conn, printer_id, *, attempt=None, admitting=False, before_upload=False):
+def refusal(conn, printer_id, *, attempt=None, admitting=False, before_upload=False, sending=None):
+    from modules.printers.dispatch import sending_allowed
     try:
+        if sending is None:
+            sending = sending_allowed(conn) if attempt else auto_dispatch_enabled(conn)
+        if not sending:
+            return (attempt or IdleAttempt()).refuse(printer_id, "automatic_sending_off")
         with Session(bind=conn) as db:
             reason = _reason(db, printer_id, attempt, admitting, before_upload)
             if attempt is not None and not reason:
@@ -150,16 +153,18 @@ def refusal(conn, printer_id, *, attempt=None, admitting=False, before_upload=Fa
         return (attempt or IdleAttempt()).refuse(printer_id, reason)
 
 
-def defer_bookings(engine, printer_ids):
+def defer_bookings(engine, printer_ids, *, sending=None):
     """Run only after commit. A failed check cannot undo or repeat a booking."""
-    if not auto_dispatch_enabled():
+    if sending is False:
         return
     for pid in dict.fromkeys(printer_ids):
         try:
             with engine.begin() as conn:
-                if not idle_start_enabled(conn):
+                if sending is None:
+                    sending = auto_dispatch_enabled(conn)
+                if not sending or not idle_start_enabled(conn):
                     return
-                if not refusal(conn, pid):
+                if not refusal(conn, pid, sending=sending):
                     mark_deferred(conn, pid, after_plate_clear=True, idle_start=True)
         except Exception as exc:
             log.warning("Could not queue an idle start for printer %s (%s)", pid, type(exc).__name__)

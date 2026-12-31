@@ -116,6 +116,7 @@ class ConfigUpdate(BaseModel):
     auto_start_gap_seconds: int = Field(default=0, strict=True, ge=0, le=1800)
     drop_folders: bool = Field(default=False, strict=True)
     allow_ams_drying_start: bool = Field(default=False, strict=True)
+    auto_dispatch_enabled: bool = Field(default=False, strict=True)
     idle_start: bool = Field(default=False, strict=True)
     scheduler_real_print_times: bool = Field(default=False, strict=True)
     scheduler_auto_plan: bool = Field(default=False, strict=True)

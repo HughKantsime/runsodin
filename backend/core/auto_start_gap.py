@@ -33,7 +33,18 @@ def idle_start_enabled(db):
 def settings(db):
     from core.scheduler_settings import auto_dispatch_enabled
     return {"idle_start": idle_start_enabled(db), "auto_start_gap_seconds": gap_seconds(db),
-            "auto_dispatch_enabled": auto_dispatch_enabled()}
+            "auto_dispatch_enabled": auto_dispatch_enabled(db)}
+
+
+def set_auto_dispatch(db, enabled, previous):
+    """Save the switch. No retry survives a change, in either direction: a start that was
+    being queued while it went off can commit its marker after that save."""
+    from core.scheduler_settings import AUTO_DISPATCH_KEY
+    conn = db.connection()
+    stmt = _insert(conn).values(key=AUTO_DISPATCH_KEY, value=enabled)
+    conn.execute(stmt.on_conflict_do_update(index_elements=[config.c.key], set_={"value": stmt.excluded.value}))
+    if not enabled or not previous:
+        conn.execute(config.delete().where(config.c.key.startswith(MARKER_PREFIX)))
 
 
 def set_idle_start(db, enabled):

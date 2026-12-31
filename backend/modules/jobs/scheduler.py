@@ -54,10 +54,12 @@ SKIP_MESSAGES = {
 }
 
 
-def needs_person_between_jobs(printer) -> bool:
+def needs_person_between_jobs(printer, sending=None) -> bool:
     """Manual dispatch requires a person to start each job on this printer."""
-    from core.scheduler_settings import auto_dispatch_enabled
-    return not auto_dispatch_enabled()
+    if sending is None:
+        from core.scheduler_settings import auto_dispatch_enabled
+        sending = auto_dispatch_enabled()
+    return not sending
 
 
 def _printer_identity(printer) -> str:
@@ -217,6 +219,7 @@ class Scheduler(SchedulerPlanning):
     """
     
     def __init__(self, config: Optional[SchedulerConfig] = None, *, automatic_at=None):
+        self.sending = None
         self.print_plan = Plan()
         self.automatic_at = automatic_at
         self.config = config or SchedulerConfig()
@@ -559,7 +562,7 @@ class Scheduler(SchedulerPlanning):
         db.commit()
         if result.assignments:
             from modules.printers.services import defer_bookings
-            defer_bookings(db.get_bind(), (a.printer_id for a in result.assignments))
+            defer_bookings(db.get_bind(), (a.printer_id for a in result.assignments), sending=self.sending)
         # Only committed outcomes may suppress later automatic deliveries.
         if automatic:
             # A job left out of this run, such as a held one, keeps its record.
@@ -712,7 +715,7 @@ class Scheduler(SchedulerPlanning):
                 reservations=reservations.get(printer_id), user_id=calendar.job_user(job), blocked_windows=conflicts,
                 group_id=members.get(calendar.job_user(job)), print_hours=hours,
                 setup_slots=setup_slots, availability=schedule, circuit=circuit, circuit_refusals=circuit_refusals,
-                must_start_attended=self._attended_enabled() and needs_person_between_jobs(state.printer),
+                must_start_attended=self._attended_enabled() and needs_person_between_jobs(state.printer, self.sending),
                 attended_mask=attended_mask,
             )
             
@@ -813,7 +816,7 @@ class Scheduler(SchedulerPlanning):
         # When attended hours are on, the printer is not free until someone can clear the bed.
         if (
             self._attended_enabled()
-            and needs_person_between_jobs(state.printer)
+            and needs_person_between_jobs(state.printer, self.sending)
             and start_date is not None
             and total_slots is not None
         ):

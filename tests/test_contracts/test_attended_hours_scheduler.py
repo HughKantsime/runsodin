@@ -214,6 +214,7 @@ def test_job_ending_at_0310_frees_printer_at_0500_plus_clear_time(
     from modules.jobs.scheduler import Scheduler, SchedulerConfig, needs_person_between_jobs
 
     monkeypatch.delenv("AUTO_DISPATCH", raising=False)
+    monkeypatch.setattr("core.db.engine", review_db.get_bind())
     assert needs_person_between_jobs(object()) is True
     start = datetime(2026, 10, 12, 0, 0, tzinfo=timezone.utc)  # Mon 00:00 UTC
     _setup_fixed_fleet(review_db, monkeypatch, start)
@@ -466,6 +467,8 @@ def test_b136_unreadable_quiet_hours_block_auto_dispatch(review_db, monkeypatch,
     monkeypatch.setenv("AUTO_DISPATCH", "true")
     monkeypatch.setattr(core_db, "engine", review_db.get_bind())
     if saved is None:
+        # Isolate the quiet-hours connection failure from the earlier sending check.
+        monkeypatch.setattr("core.scheduler_settings.auto_dispatch_enabled", lambda: True)
         def failed_read():
             raise RuntimeError("internal detail")
         monkeypatch.setattr(core_db.engine, "connect", failed_read)
@@ -881,7 +884,13 @@ def test_orphan_is_pruned_during_quiet_hours_and_disabled_startup_prunes_the_res
     quiet_dispatch.retry_quiet_dispatches()
     assert review_db.scalars(markers).all() == ["quiet-dispatch:9"]
     monkeypatch.setenv("AUTO_DISPATCH", "false")
-    asyncio.run(quiet_dispatch.run())
+    async def stop_after_first_pass(seconds):
+        assert seconds == 60
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(quiet_dispatch.asyncio, "sleep", stop_after_first_pass)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(quiet_dispatch.run())
     assert review_db.scalars(markers).all() == []
 
 

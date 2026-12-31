@@ -21,17 +21,29 @@ from sqlalchemy.orm import Session
 
 from core.config import settings as defaults
 from core.models import SystemConfig
-from core.request_settings import stored_json
+from core.request_settings import read_settings, stored_json
 
 log = logging.getLogger("odin.scheduler")
 
+AUTO_DISPATCH_KEY = "auto_dispatch_enabled"
 BLACKOUT_KEY = "scheduler_blackout"
 SKIP_OFFLINE_KEY = "scheduler_skip_offline_hours"
 # A window whose start equals its end blocks nothing: that is how "off" is stored.
 BLACKOUT_OFF = ("00:00", "00:00")
 
 
-def auto_dispatch_enabled() -> bool:
+def auto_dispatch_enabled(db_or_conn=None, *, settings=None) -> bool:
+    """Use the saved JSON boolean, falling back to the server default until set."""
+    if settings is None:
+        if db_or_conn is None:
+            from core.db import engine
+            with engine.connect() as conn:
+                settings = read_settings(conn, [AUTO_DISPATCH_KEY])
+        else:
+            settings = read_settings(db_or_conn, [AUTO_DISPATCH_KEY])
+    value = stored_json(settings.get(AUTO_DISPATCH_KEY))
+    if type(value) is bool:
+        return value
     return os.environ.get("AUTO_DISPATCH", "false").lower() == "true"
 
 

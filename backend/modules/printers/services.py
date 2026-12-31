@@ -598,10 +598,10 @@ def printer_bed_clear_minutes(db, printer_id):
     return db.query(Printer.bed_clear_minutes).filter_by(id=printer_id).scalar()
 
 
-def plate_waiting_jobs(db, printers, actor):
+def plate_waiting_jobs(db, printers, actor, *, sending=None):
     from modules.printers.plate_clear import plate_clear_states
     opted_in = [p for p in printers if p.wait_for_plate_clear and p.is_active]
-    states = plate_clear_states(db, opted_in, actor) if opted_in else {}
+    states = plate_clear_states(db, opted_in, actor, sending=sending) if opted_in else {}
     return {state["releases_job"]["id"] for state in states.values() if state["releases_job"]}
 
 

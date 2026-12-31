@@ -1198,6 +1198,35 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     } finally { await page.close() }
   })
 
+  it.each(['classic', 'foundry'])('fits the automatic sending switch and confirmation at 320 and 390 px in %s', async family => {
+    document.documentElement.dataset.themeFamily = family
+    const page = await browser.newPage()
+    try {
+      await page.route('**/*', route => route.abort())
+      const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
+      client.setQueryData(['config'], { auto_dispatch_enabled: false })
+      client.setQueryData(['sidebar-printers', null], [{ is_active: true, wait_for_plate_clear: false }])
+      mount(<GeneralTab />, client)
+      fireEvent.click(await screen.findByRole('switch', { name: 'Send planned jobs automatically' }))
+      fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))
+      await screen.findByRole('alertdialog')
+      await page.setContent(`<!doctype html><html data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body class="p-4">${document.body.innerHTML}</body></html>`)
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 640 })
+        const dialog = page.getByRole('alertdialog')
+        for (const item of [page.locator('label').filter({ hasText: 'Send planned jobs automatically' }),
+          page.locator('#auto-send-help'), dialog.locator('h2'), dialog.getByText(/active printer does/),
+          dialog.getByRole('button', { name: 'Turn on' }), dialog.getByRole('button', { name: 'Cancel' }),
+          dialog.locator('div').first()]) {
+          const box = await item.boundingBox()
+          expect(box!.x).toBeGreaterThanOrEqual(0)
+          expect(box!.x + box!.width).toBeLessThanOrEqual(width)
+          expect(await item.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+        }
+      }
+    } finally { await page.close() }
+  })
+
   it.each(['classic', 'foundry'])('keeps the attended job order and settings link on screen in %s', async family => {
     document.documentElement.dataset.themeFamily = family
     const page = await browser.newPage({ viewport: { width: 375, height: 812 } })

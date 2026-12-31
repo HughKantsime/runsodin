@@ -187,16 +187,18 @@ def _check_attempt(engine,*,token,job,creds,key,payload_sha256,transport_filenam
             current_creds=dispatch._get_printer_info(job['printer_id'],connection=conn)
             wait_for_plate = current_creds and current_creds.get("wait_for_plate_clear")
             from modules.printers.idle_start import IdleAttempt, refusal
+            sending = dispatch.sending_allowed(conn) if automatic_source else None
             if isinstance(automatic_source, IdleAttempt):
                 if not current_job or current_job["status"] != "scheduled":
                     raise _Refused("The job is no longer planned.")
-                reason = refusal(conn, job["printer_id"], attempt=automatic_source, admitting=not already_admitted)
+                reason = refusal(conn, job["printer_id"], attempt=automatic_source, sending=sending,
+                                 admitting=not already_admitted)
                 if reason:
                     raise _Refused(reason)
-            if automatic_source == "plate_clear":
-                from core.scheduler_settings import auto_dispatch_enabled
-                if not wait_for_plate or not auto_dispatch_enabled():
-                    raise _Refused("Automatic dispatch after plate clearance was disabled")
+            elif automatic_source and not sending:
+                raise _Refused("Automatic sending is off. No print was started.")
+            if automatic_source == "plate_clear" and not wait_for_plate:
+                raise _Refused("Automatic dispatch after plate clearance was disabled")
             if automatic_source and wait_for_plate:
                 from modules.printers.plate_clear import automatic_plate_wait
                 if automatic_plate_wait(conn, job["printer_id"]):

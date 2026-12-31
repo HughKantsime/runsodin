@@ -8,7 +8,7 @@ from core.base import JobStatus
 from core import printer_availability
 from core.printer_presence import heartbeat_time
 from core.registry import registry
-from core.scheduler_settings import get_skip_offline_hours
+from core.scheduler_settings import auto_dispatch_enabled, get_skip_offline_hours
 from core.order_production import prepare_job_write, reconcile_job_write
 from modules.printers.models import Printer
 from modules.jobs.models import Job
@@ -207,6 +207,7 @@ class SchedulerPlanning:
             # policy row in particular) is carried into this run's job-row locking.
             db.commit()
 
+        self.sending = auto_dispatch_enabled(db)
         # Default start to now, rounded up to next slot
         planning_now = start_date or datetime.now(timezone.utc)
         if start_date is None:
@@ -285,7 +286,7 @@ class SchedulerPlanning:
         # Precompute the attended-slot mask once for printers that require manual starts.
         attended_enabled = self._attended_enabled()
         attended_mask = None
-        if attended_enabled and any(needs_person_between_jobs(p) for p in printers):
+        if attended_enabled and any(needs_person_between_jobs(p, self.sending) for p in printers):
             from core.attended_hours import attended_intervals
             intervals = attended_intervals(
                 start_date, horizon_end, self.config.attended_hours, self.config.attended_timezone
@@ -727,7 +728,7 @@ class SchedulerPlanning:
             rows = rows.filter(Printer.id == printer_id)
         windows = defaultdict(list)
         for printer, start, end in rows:
-            if self._attended_enabled() and needs_person_between_jobs(printer):
+            if self._attended_enabled() and needs_person_between_jobs(printer, self.sending):
                 end = printer_ready_at(end, self.config.attended_hours, self.config.attended_timezone,
                                        bed_clear_minutes=printer.bed_clear_minutes)
             windows[printer.id].append((utc(start), utc(end) if end is not None else datetime.max))
@@ -806,6 +807,7 @@ class SchedulerPlanning:
             return None
         if _long_offline(printer, now, get_skip_offline_hours(db)):
             return None
+        self.sending = auto_dispatch_enabled(db)
         self.print_plan = real_print_times.load(db, [printer.id])
         start = self._round_up_to_next_slot(now)
         if start < now:
@@ -831,7 +833,7 @@ class SchedulerPlanning:
         from modules.jobs.not_before import utc
         from modules.jobs.scheduler import needs_person_between_jobs
 
-        attended = self._attended_enabled() and needs_person_between_jobs(printer)
+        attended = self._attended_enabled() and needs_person_between_jobs(printer, self.sending)
         first = fit["start_slot"]  # Includes setup, when required.
         last = (min(total, self._printer_ready_slot(fit["end_time"], start, total, printer.bed_clear_minutes))
                 if attended else fit["end_slot"])
@@ -863,7 +865,7 @@ class SchedulerPlanning:
 
         if attended_enabled:
             from modules.printers.services import uncleared_printers
-            manual = [state.printer for state in printer_states.values() if needs_person_between_jobs(state.printer)]
+            manual = [state.printer for state in printer_states.values() if needs_person_between_jobs(state.printer, self.sending)]
             for pid in uncleared_printers(db, manual, print_plan=self.print_plan):
                 ready = self._printer_ready_slot(planning_now, start_date, total_slots, printer_states[pid].printer.bed_clear_minutes)
                 for slot in range(min(ready, total_slots)):
@@ -920,7 +922,7 @@ class SchedulerPlanning:
             if (
                 attended_enabled
                 and job.status in (JobStatus.PRINTING, JobStatus.SCHEDULED)
-                and needs_person_between_jobs(state.printer)
+                and needs_person_between_jobs(state.printer, self.sending)
             ):
                 computed_end = self._slot_to_time(end_slot, start_date)
                 if computed_end.tzinfo is None:

@@ -190,4 +190,5 @@ def enrich_job_facts(db, jobs, actor, *, include_next=False, settings=None):
         job.finish_attended = finish_info["finish_attended"]
         job.ready_at = finish_info["ready_at"]
         job.deadline_state = finish_info["deadline_state"]
-    return add_waiting_reasons(db, jobs, actor, print_plan=print_plan, active_printers=[p for p in loaded if p.is_active is True] if fleet else None)
+    return add_waiting_reasons(db, jobs, actor, settings=settings, print_plan=print_plan,
+                               active_printers=[p for p in loaded if p.is_active is True] if fleet else None)

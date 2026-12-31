@@ -167,7 +167,7 @@ def may_lack_a_printer(job):
     return _status(job) == "pending" and job.hold is not True
 
 
-def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None, print_plan=None):
+def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None, print_plan=None, settings=None):
     """Set job.waiting_reason on each already-visible job (None when it is not waiting on anything known).
 
     ``active_printers``: every active printer, when the caller has already read them.
@@ -275,7 +275,9 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None, print_p
     from modules.printers.services import plate_waiting_jobs
     busy = {pid for pid, state in states.items() if state[0] == "busy" and pid in readable}
     ahead = scheduled_jobs_ahead(db, busy, [job.id for job in undecided if job.printer_id in busy])
-    plate_wait = plate_waiting_jobs(db, assigned.values(), actor)
+    from core.scheduler_settings import auto_dispatch_enabled
+    sending = auto_dispatch_enabled(db, settings=settings) if assigned else False
+    plate_wait = plate_waiting_jobs(db, assigned.values(), actor, sending=sending)
     for job in undecided:
         refused = refusals.get(job.id)
         job.print_file_missing = job.id in missing
@@ -328,8 +330,7 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None, print_p
             if until is not None and job.scheduled_start is not None and _utc(job.scheduled_start) >= until:
                 job.waiting_reason = {"code": "quiet_hours", "until": until}
 
-    from core.scheduler_settings import auto_dispatch_enabled
-    if quiet and auto_dispatch_enabled():
+    if quiet and sending:
         from core.auto_start_gap import marker_key, retry_at, staggered_jobs
         from core.farm_time import farm_zone
         candidates = [job for job in quiet if job.waiting_reason is None and job.printer_id in assigned

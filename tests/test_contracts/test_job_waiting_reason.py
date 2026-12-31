@@ -277,9 +277,9 @@ class TestLongOffline:
                 required_tags='["missing"]', hold=False, is_locked=False)
         add_job(fleet, 902, 'scheduled', printer_id=9, hold=False, is_locked=False)
         pending, scheduled = fleet.get(Job, 901), fleet.get(Job, 902)
-        # Refusals and assigned printer for scheduled. For pending, refusals, active
-        # printers, three material reads and the pin status.
-        assert self.reads_before_offline_check(fleet, [scheduled], OPERATOR) == 2
+        # Refusals, assigned printer and the automatic sending switch for scheduled. For
+        # pending, refusals, active printers, three material reads and the pin status.
+        assert self.reads_before_offline_check(fleet, [scheduled], OPERATOR) == 3
         assert self.reads_before_offline_check(fleet, [pending], OPERATOR) == 6
         assert scheduled.waiting_reason['code'] == 'printer_offline'
         assert pending.waiting_reason['code'] == 'no_printer_can_run_it'

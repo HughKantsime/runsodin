@@ -29,6 +29,10 @@ class MaintenanceHold(RuntimeError):
     pass
 
 
+class AutomaticSendingOff(MaintenanceHold):
+    """Automatic sending was turned off before the start command."""
+
+
 class ExperimentalNotEnabled(MaintenanceHold):
     """An Experimental printer's job sending was switched off before the print command. Handled as a hold."""
 
@@ -89,6 +93,10 @@ def check_command(*, expected_h3c=None):
         if reason:
             report_experimental(job, reason)
             raise ExperimentalNotEnabled(reason)
+        # Only mapped starts repeat full claim admission after upload.
+        from modules.printers import dispatch
+        if dispatch._automatic.get() and not dispatch.sending_allowed(engine=engine):
+            raise AutomaticSendingOff("Automatic sending is off. No print was started.")
 
 
 def start_gate(engine, printer_id):

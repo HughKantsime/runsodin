@@ -1,6 +1,8 @@
 import { english } from '../../i18n/translate'
 import { DeliveryCount, spoolmanPhoneQuery } from '../inventory/SpoolmanDeliveries'
 import { useMediaQuery } from '../../hooks/useMediaQuery'
+import ConfirmModal from '../shared/ConfirmModal'
+import type { Printer } from '../../types/printer'
 import type { AppConfig } from '../../api/system'
 import EnergyTariffSetting from './EnergyTariffSetting'
 import MqttBrokerSettings from './MqttBrokerSettings'
@@ -255,6 +257,7 @@ export default function GeneralTab() {
     realPrintTimes: false,
     autoPlan: false,
     offlineHours: null as string | null,
+    sending: false,
     idleStart: false,
     jobOrder: 'queue' as NonNullable<AppConfig['scheduler_job_order']>,
     gapSeconds: '0',
@@ -263,6 +266,12 @@ export default function GeneralTab() {
     blackout_timezone: '', // '' = the window has no saved time zone and is applied in UTC
   })
   const [saved, setSaved] = useState(false)
+  const [confirmSending, setConfirmSending] = useState(false)
+  // Only count a complete fleet. An organisation filter can hide affected printers.
+  const fleet = confirmSending && (queryClient.getQueryData<Printer[]>(['sidebar-printers', null])
+    ?? queryClient.getQueryData<Printer[]>(['printers', null])
+    ?? queryClient.getQueryData<Printer[]>(['printers']))
+  const withoutWait = Array.isArray(fleet) ? fleet.filter(p => p.is_active && !p.wait_for_plate_clear).length : 0
   const [uiMode, setUiMode] = useState('advanced')
 
   const { data: statsData } = useQuery({ queryKey: ['stats'], queryFn: () => fetchAPI<StatsData>('/stats') })
@@ -279,6 +288,7 @@ export default function GeneralTab() {
         realPrintTimes: configData.scheduler_real_print_times ?? false,
         autoPlan: configData.scheduler_auto_plan ?? false,
         offlineHours: configData.scheduler_skip_offline_hours ? String(configData.scheduler_skip_offline_hours) : null,
+        sending: configData.auto_dispatch_enabled ?? false,
         idleStart: configData.idle_start ?? false,
         jobOrder: configData.scheduler_job_order ?? 'queue',
         gapSeconds: String(configData.auto_start_gap_seconds ?? 0),
@@ -348,21 +358,29 @@ export default function GeneralTab() {
   // The saved farm time zone, when there is one: what a quiet-hours window with no zone is offered.
   const farmZone = (configData?.farm_timezone as string | null | undefined) || ''
   const gap = Number(settings.gapSeconds)
-  const validGap = settings.gapSeconds !== '' && Number.isInteger(gap) && gap >= 0 && gap <= 1800
+  const readableGap = settings.gapSeconds !== '' && Number.isInteger(gap) && gap >= 0 && gap <= 1800
+  // The field is disabled while sending is off: a half-typed value there must not block Save.
+  const validGap = readableGap || !settings.sending
   const hours = settings.offlineHours === null ? 0 : Number(settings.offlineHours)
   const validHours = settings.offlineHours === null || (Number.isInteger(hours) && hours >= 1 && hours <= 720)
-  const handleSave = () => {
+  const handleSave = (confirmed = false) => {
     if (!validGap || !validHours) return
-    const { spoolman_url, reporting, blackout_timezone, gapSeconds, jobOrder, realPrintTimes, autoPlan, idleStart, offlineHours, ...times } = settings
+    if (settings.sending && !configData?.auto_dispatch_enabled && !confirmed) {
+      setConfirmSending(true)
+      return
+    }
+    setConfirmSending(false)
+    const { spoolman_url, sending, reporting, blackout_timezone, gapSeconds, jobOrder, realPrintTimes, autoPlan, idleStart, offlineHours, ...times } = settings
     const scheduling = blackout_timezone ? { ...times, blackout_timezone } : times
     saveSettings.mutate({ ...scheduling, ...(spoolmanFromEnv ? {} : { spoolman_url }),
       ...(canSetReporting && reporting !== (configData?.spoolman_usage_reporting ?? 'legacy') ? { spoolman_usage_reporting: reporting } : {}),
+      ...(isSuperadmin && configData && sending !== (configData.auto_dispatch_enabled ?? false) ? { auto_dispatch_enabled: sending } : {}),
       ...(configData && idleStart !== (configData.idle_start ?? false) ? { idle_start: idleStart } : {}),
       ...(realPrintTimes !== (configData?.scheduler_real_print_times ?? false) ? { scheduler_real_print_times: realPrintTimes } : {}),
       ...(autoPlan !== (configData?.scheduler_auto_plan ?? false) ? { scheduler_auto_plan: autoPlan } : {}),
       ...(hours !== (configData?.scheduler_skip_offline_hours ?? 0) ? { scheduler_skip_offline_hours: hours } : {}),
       ...(jobOrder !== (configData?.scheduler_job_order ?? 'queue') ? { scheduler_job_order: jobOrder } : {}),
-      ...(gap !== (configData?.auto_start_gap_seconds ?? 0) ? { auto_start_gap_seconds: gap } : {}) })
+      ...(readableGap && gap !== (configData?.auto_start_gap_seconds ?? 0) ? { auto_start_gap_seconds: gap } : {}) })
   }
 
   return (
@@ -612,12 +630,24 @@ export default function GeneralTab() {
           </p>
         </div>
         <div className="mb-4 max-w-md">
+          <Switch role="switch" label={t('general.auto_send')} checked={settings.sending}
+            aria-describedby="auto-send-help" disabled={!isSuperadmin || !configData}
+            onChange={e => setSettings(s => ({ ...s, sending: e.target.checked }))} />
+          <p id="auto-send-help" className="mt-1 text-xs text-[var(--brand-text-secondary)]">{t('general.auto_send_help')}</p>
+        </div>
+        <ConfirmModal open={confirmSending} title={t('general.auto_send_title')} message={t('general.auto_send_starts')}
+          confirmVariant="success" confirmText={t('general.turn_on')} onCancel={() => setConfirmSending(false)}
+          onConfirm={() => handleSave(true)}>
+          <p className="mb-4 text-sm">{t('general.auto_send_plate', { setting: t('setupPrinter.wait_for_plate_cleared_before_the') })}</p>
+          {withoutWait > 0 && <p className="mb-4 text-sm font-semibold">{t('general.auto_send_count', { count: withoutWait })}</p>}
+        </ConfirmModal>
+        <div className="mb-4 max-w-md">
           <Switch role="switch" label={t('general.start_planned_jobs_on_printers_that_are')} checked={settings.idleStart}
-            aria-describedby="idle-start-help" disabled={!isSuperadmin || !configData || (!configData.auto_dispatch_enabled && !settings.idleStart)}
+            aria-describedby="idle-start-help" disabled={!isSuperadmin || !configData || (!settings.sending && !settings.idleStart)}
             onChange={e => setSettings(s => ({ ...s, idleStart: e.target.checked }))} />
           <p id="idle-start-help" className="mt-1 text-xs text-[var(--brand-text-secondary)]">
             {t('general.idle_conditions')}
-            {configData?.auto_dispatch_enabled === false && <span className="block mt-1">
+            {configData && !settings.sending && <span className="block mt-1">
               {settings.idleStart ? t('general.automatic_sending_is_off_idle_starts_are') : t('general.turn_on_automatic_sending_first')}
             </span>}
           </p>
@@ -682,11 +712,11 @@ export default function GeneralTab() {
         <div className="mt-4 max-w-md">
           <Input label={t('general.wait_between_automatic_starts_seconds')} type="number" min={0} max={1800} step={1}
             value={settings.gapSeconds} aria-describedby="auto-start-gap-help"
-            disabled={!configData || !configData.auto_dispatch_enabled || !isSuperadmin}
+            disabled={!configData || !settings.sending || !isSuperadmin}
             error={validGap ? undefined : t('general.enter_a_whole_number_from_0_to')}
             onChange={e => setSettings(s => ({ ...s, gapSeconds: e.target.value }))} />
           <p id="auto-start-gap-help" className="text-xs text-[var(--brand-text-muted)] mt-2">
-            {configData?.auto_dispatch_enabled === false && t('general.automatic_dispatch_is_off')}
+            {configData && !settings.sending && t('general.automatic_dispatch_is_off')}
             {t('general.when_several_printers_are_ready_at_once')}
           </p>
         </div>
@@ -764,7 +794,7 @@ export default function GeneralTab() {
 
       {/* Save Button - General */}
       <div className="flex items-center gap-4 flex-wrap">
-        <Button id="save-scheduling" variant="primary" icon={Save} loading={saveSettings.isPending} disabled={!validGap || !validHours} onClick={handleSave}>
+        <Button id="save-scheduling" variant="primary" icon={Save} loading={saveSettings.isPending} disabled={!validGap || !validHours} onClick={() => handleSave()}>
           {t('general.save_scheduling_settings')}
         </Button>
         {saved && (

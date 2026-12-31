@@ -150,7 +150,7 @@ def current_plate_confirmations(db, printers, actor, *, strict=False, stored=Non
 
 
 def plate_clear_states(db, printers, actor, *, selection=None, include_candidate=True, order=None, now=None,
-                       print_plan=None, stored=None, settings=None, schedules=None):
+                       print_plan=None, stored=None, settings=None, schedules=None, sending=None):
     """Reader-owned job visibility and names; physical plate state needs no job name.
 
     Optional settings map keys to raw stored text."""
@@ -182,6 +182,8 @@ def plate_clear_states(db, printers, actor, *, selection=None, include_candidate
     cleared = current_plate_confirmations(db, printers, actor, stored=stored)
     needed = {}
     preview = []
+    if include_candidate and sending is None:
+        sending = auto_dispatch_enabled(db, settings=settings)
     for printer in printers:
         pid = printer.id
         active = (pid in busy or is_printing_state(printer.gcode_state)
@@ -191,7 +193,7 @@ def plate_clear_states(db, printers, actor, *, selection=None, include_candidate
         needed[pid] = not active and (pid in legacy or (last is not None and
                        (confirmed is None or confirmed < last.ended)))
         if (include_candidate and needed[pid] and getattr(printer, "wait_for_plate_clear", False) and pid not in legacy
-                and printer.is_active and auto_dispatch_enabled()
+                and printer.is_active and sending
                 and not automatic_dispatch_unsupported_reason(printer)):
             preview.append(printer)
     if preview and not is_in_quiet_hours(db, None, settings):

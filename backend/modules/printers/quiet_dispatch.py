@@ -4,11 +4,10 @@ import logging
 
 from sqlalchemy import Text, cast, select, text
 
-from core import auto_start_gap
+from core import auto_start_gap, scheduler_settings
 from core.auto_start_gap import (MARKER_PREFIX, config, gap_seconds, mark_deferred,
                                  marker_key as deferred_key, retry_at)
 from core.monitor_observations import IDLE_STATES
-from core.scheduler_settings import auto_dispatch_enabled
 from core.printer_presence import heartbeat_time, is_online
 from modules.printers.plug_wake import WAKE_BUDGET_SECONDS, record_failure
 
@@ -54,9 +53,16 @@ def dispatch_after_idle(printer_id, *, after_plate_clear=False, replay=False, qu
             printer_id, after_plate_clear=after_plate_clear, replay=replay, quiet=quiet)):
         return
     from modules.printers.dispatch import attempt_dispatch
-    if not auto_dispatch_enabled() and not replay:
-        attempt_dispatch(printer_id)
-        return
+    if not replay:
+        try:
+            enabled = scheduler_settings.auto_dispatch_enabled()
+        except Exception as exc:
+            log.warning("Could not read automatic sending setting (%s)", type(exc).__name__)
+            save_marker(printer_id, after_plate_clear=after_plate_clear, only_if_absent=True)
+            return
+        if not enabled:
+            attempt_dispatch(printer_id)
+            return
     key = deferred_key(printer_id)
     idle_start = refused = expired = False
     saved = {}
@@ -93,7 +99,7 @@ def dispatch_after_idle(printer_id, *, after_plate_clear=False, replay=False, qu
             if idle_start:
                 from modules.printers.idle_start import refusal
                 refused = (saved["idle_start"] is not True or saved.get("after_plate_clear") is not True
-                           or refusal(conn, printer_id))
+                           or refusal(conn, printer_id, sending=True))
             if not expired and not refused and saved.get("job_id") is not None:
                 due = retry_at(conn)
                 if due and due > auto_start_gap.now_utc():
@@ -118,7 +124,7 @@ def dispatch_after_idle(printer_id, *, after_plate_clear=False, replay=False, qu
         outcome = attempt_dispatch(printer_id, after_plate_clear=True, replay=replay)
     else:
         outcome = attempt_dispatch(printer_id)
-    if outcome is not False and marker and (idle_start or auto_dispatch_enabled()):
+    if outcome is not False and marker:
         _delete_marker(key, marker[0])
 
 
@@ -127,12 +133,14 @@ def retry_quiet_dispatches():
     from core.db import engine
     from core.scheduler_settings import is_in_quiet_hours
 
-    enabled = auto_dispatch_enabled()
     with engine.connect() as conn:
         rows = conn.execute(text(
             "SELECT c.key, p.id, c.updated_at, CAST(c.value AS TEXT) FROM system_config c LEFT JOIN printers p "
             "ON c.key = :prefix || CAST(p.id AS TEXT) WHERE c.key LIKE :pattern"
         ), {"prefix": MARKER_PREFIX, "pattern": MARKER_PREFIX + "%"}).all()
+        # Read after the markers, so one saved once sending is on again is never dropped.
+        # A pass with sending off writes nothing unless a marker is left.
+        enabled = scheduler_settings.auto_dispatch_enabled(conn)
         gap = gap_seconds(conn) if enabled and rows else 0
     if gap:
         rows.sort(key=lambda row: (row.updated_at is not None, row.updated_at, row.key))
@@ -175,8 +183,6 @@ async def run():
                 await asyncio.to_thread(retry_quiet_dispatches)
             except Exception as exc:
                 log.warning("Quiet-hours dispatch retry failed (%s)", type(exc).__name__)
-            if not auto_dispatch_enabled():
-                return
             await asyncio.sleep(60)
     finally:
         stop.set()

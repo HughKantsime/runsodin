@@ -192,6 +192,8 @@ it('F12-12.7-04 census: dialog-role modal surfaces include the current shared an
   ]
   // The printer reservation editor and details share the existing named, focus-trapped drawer.
   expect(fs.readFileSync(path.join(SRC, 'components/jobs/ReservationLane.tsx'), 'utf8')).toContain('<DetailDrawer open onClose={close} title=')
+  // General reuses the shared confirmation alert, which owns the Modal call site.
+  expect(fs.readFileSync(path.join(SRC, 'components/admin/GeneralTab.tsx'), 'utf8')).toContain('<ConfirmModal open={confirmSending}')
   const settlementDialogs = ['pages/archives/FilamentSettlement.tsx', 'pages/archives/FilamentShortfall.tsx', 'pages/archives/MoveFilamentShortfall.tsx', 'components/orders/SettleStockAddition.tsx']
   for (const file of [...disclosures, ...settlementDialogs]) {
     expect(C.modalUsages.filter(modal => modal.file === file)).toEqual([
