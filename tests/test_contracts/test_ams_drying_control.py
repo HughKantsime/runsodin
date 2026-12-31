@@ -1,5 +1,6 @@
 """Drying through scoped HTTP, SQLite and the fake MQTT client. No printer I/O."""
 import json
+import threading
 import time
 from types import SimpleNamespace
 
@@ -412,10 +413,22 @@ def lease_row(db):
 def test_published_start_blocks_repeats_until_expiry(farm, review_db, client, monkeypatch, answer):
     from modules.printers.telemetry.bambu import tray_setting
     original = tray_setting.control_drying
-    # Only the silent printer needs a short wait. An answering printer gets a generous one: the half
-    # second was real time and ran out once on a loaded test machine (whole suite, 2026-12-27).
-    wait = .5 if answer == 'silence' else 10
-    monkeypatch.setattr(tray_setting, 'control_drying', lambda *a, **kw: original(*a, **kw, timeout=wait))
+    # A short real wait ran out before the command was sent on a loaded test machine (whole suite,
+    # 2026-12-27 and 2026-12-30). So every case gets a generous one, and silence ends without waiting.
+    monkeypatch.setattr(tray_setting, 'control_drying', lambda *a, **kw: original(*a, **kw, timeout=10))
+    if answer == 'silence':
+        class NoReply(threading.Event):
+            def wait(self, timeout=None):
+                assert timeout > 0 and not self.is_set()
+                return False
+
+        create = tray_setting.TraySettingAdapter.__init__
+
+        def without_reply(self, config):
+            create(self, config)
+            self.replied = NoReply()
+
+        monkeypatch.setattr(tray_setting.TraySettingAdapter, '__init__', without_reply)
     seen = []
     now = [100.]
     monkeypatch.setattr(ams_drying_lease, 'time', SimpleNamespace(time=lambda: now[0], monotonic=time.monotonic, sleep=time.sleep))
